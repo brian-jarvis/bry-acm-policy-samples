@@ -7,22 +7,33 @@ object-templates-raw: |
   {{/* ##  Determine if an even numbered release by divide by two, and compare  if the result rounds up ## */}}
   {{- $isEvenRelease := (eq (div $desiredVersion.Minor 2 | toInt)  (div (add $desiredVersion.Minor 1) 2 | toInt)) }}
 
+  {{/* ##  A ClusterVersion upgrade is in progress when it reports Progressing or its newest history entry is Partial ## */}}
+  {{- $upgrading := false }}
+  {{- range $c := (dig "status" "conditions" (list) $cVer) }}
+    {{- if and (eq $c.type "Progressing") (eq $c.status "True") }}
+      {{- $upgrading = true }}
+    {{- end }}
+  {{- end }}
+  {{- $history := dig "status" "history" (list) $cVer }}
+  {{- if and (not (empty $history)) (eq (index $history 0).state "Partial") }}
+    {{- $upgrading = true }}
+  {{- end }}
+
   {{/* ##  Get the list of MachineConfigPools ## */}}
   {{- $mcpList := (lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" "").items }}
 
   {{- range $mcp := $mcpList }}
-    {{/* ##  In the case where we are allowed to be paused and the MCP is paused likely because of an upgrade ## */}}
-    {{/* ##  we want to prevent the policy from being out of compliance as this would be expected ## */}}
-    {{/* ##  1. master MCP must not be paused ## */}}
-    {{/* ##  2. If the ClusterVersion.spec.channel does not start with eus ## */}}
-    {{/* ##  3. The ClusterVersion.spec.channel starts with eus and the cluster minor version is an even release ## */}}
-    {{- $eusMcpPaused := true }}
-    {{- if or (eq $mcp.metadata.name "master")
-              (not (hasPrefix "eus" $cVer.spec.channel))
-              (and (hasPrefix "eus" $cVer.spec.channel)
-                (or $isEvenRelease (and (not $isEvenRelease) (not $mcp.spec.paused)))
-              ) }}
-      {{- $eusMcpPaused = false }}
+    {{/* ##  In the case where a pool is expected to be paused or lagging we want to prevent the policy from being out of compliance ## */}}
+    {{/* ##  The master MCP is never tolerated. Any other MCP is tolerated when either: ## */}}
+    {{/* ##  1. A ClusterVersion upgrade is in progress, which includes control plane only upgrades that pause the pools ## */}}
+    {{/* ##  2. The ClusterVersion.spec.channel starts with eus, the minor version is an odd release and the MCP is paused ## */}}
+    {{/* ##  Once the upgrade completes a paused or unfinished pool is reported as non-compliant ## */}}
+    {{- $eusMcpPaused := false }}
+    {{- if ne $mcp.metadata.name "master" }}
+      {{- if or $upgrading
+                (and (hasPrefix "eus" $cVer.spec.channel) (not $isEvenRelease) $mcp.spec.paused) }}
+        {{- $eusMcpPaused = true }}
+      {{- end }}
     {{- end }}
 
   - complianceType: musthave
@@ -44,15 +55,17 @@ object-templates-raw: |
             type: NodeDegraded
           - status: 'False'
             type: Degraded
-          - status: '{{ $eusMcpPaused | ternary "False" "True" }}'
+    {{- if not $eusMcpPaused }}
+          - status: 'True'
             type: Updated
           - status: 'False'
             type: Updating
+    {{- end }}
         degradedMachineCount: 0
-        unavailableMachineCount: 0
         observedGeneration: '{{ $mcp.metadata.generation | toInt }}'
 
     {{- if not $eusMcpPaused }}
+        unavailableMachineCount: 0
         readyMachineCount: '{{ $mcp.status.machineCount | toInt }}'
         updatedMachineCount: '{{ $mcp.status.machineCount | toInt }}'
     {{- end }}

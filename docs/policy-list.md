@@ -45,6 +45,7 @@ This doc gives a listing of all policies in the repo along with a brief descript
   | [Cluster Autoscaling](../policies/cluster-configs/cluster-autoscaling/)           | Configures OpenShift cluster autoscaling using `ClusterAutoscaler` and `MachineAutoscaler` resources with min/max replicas driven by MachineSet labels. |
   | [Cluster Monitoring](../policies/cluster-configs/monitoring/)                     | Configures OpenShift cluster monitoring and user-workload monitoring, with MCOA and non-MCOA variants. |
   | [Cluster Proxy](../policies/cluster-configs/cluster-proxy/)                       | Manages the cluster-wide HTTP proxy configuration and root CA bundle. |
+  | [Cluster Upgrade](../policies/cluster-upgrade/)                                   | Upgrades opted-in managed clusters in waves and maintenance windows using a hub `ClusterCurator`, with a two-stage control plane then node pools flow for minor and EUS upgrades. Includes an inform policy reporting invalid, failed, or overdue upgrades. |
   | [Cluster Version](../policies/cluster-version/)                                   | Ensures admin acknowledgements for Kubernetes API removals are present before upgrades, with an optional policy for TALM-orchestrated cluster version upgrades. |
   | [ClusterClaims](../policies/cluster-configs/clusterclaims/)                       | Configures ACM `ClusterClaim` resources that expose cluster metadata as labels on the `ManagedCluster` for use in placements and policy templates. |
   | [Default Scheduler](../policies/cluster-configs/default-scheduler/)               | Configures the cluster scheduler profile and applies node labels to direct workloads to appropriate nodes. |
@@ -61,7 +62,7 @@ This doc gives a listing of all policies in the repo along with a brief descript
 ## Cluster Health
   | Policy                                                                            | Description   |
   |--------                                                                           |-------------  |
-  | [Cluster Health](../policies/cluster-health/)                                     | Validates the OCP cluster is healthy by checking cluster version, ClusterOperators, MachineConfigPools, and node status. |
+  | [Cluster Health](../policies/cluster-health/)                                     | Validates the OCP cluster is healthy by checking cluster version, ClusterOperators, MachineConfigPools, and node status. MachineConfigPools and nodes are allowed to lag or be paused while an upgrade is in progress. |
 
 ## Cluster Validations
   | Policy                                                                            | Description   |
