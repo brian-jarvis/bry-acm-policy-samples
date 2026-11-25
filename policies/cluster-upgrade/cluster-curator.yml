@@ -81,6 +81,7 @@ object-templates-raw: |
     {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
     {{- $curVer := dig "version" "" $ocp }}
     {{- $curOk := regexMatch $semverRe $curVer }}
+    {{- $curChannel := dig "channel" "" $ocp }}
     {{- if and $valid $curOk }}
       {{- if (semver $desired).LessThan (semver $curVer) }}
         {{- $valid = false }}
@@ -107,13 +108,20 @@ object-templates-raw: |
     {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
     {{- $exDesired := dig "spec" "upgrade" "desiredUpdate" "" $cc }}
     {{- $exInter := dig "spec" "upgrade" "intermediateUpdate" "" $cc }}
+    {{/* ##  The controller clears spec.curatorJob when a job ends, pass or fail, so job progress is read from the ## */}}
+    {{/* ##  clustercurator-job condition: status True + Job_has_finished = finished, status True + Job_failed = failed ## */}}
     {{- $jobName := dig "spec" "curatorJob" "" $cc }}
-    {{- $job := dict }}
-    {{- if $jobName }}
-      {{- $job = lookup "batch/v1" "Job" $ccNs $jobName }}
+    {{- $ccFinished := false }}
+    {{- $ccRunning := ne $jobName "" }}
+    {{- range $c := (dig "status" "conditions" (list) $cc) }}
+      {{- if eq $c.type "clustercurator-job" }}
+        {{- if and (eq $c.status "True") (eq $c.reason "Job_has_finished") }}
+          {{- $ccFinished = true }}
+        {{- else if eq $c.status "False" }}
+          {{- $ccRunning = true }}
+        {{- end }}
+      {{- end }}
     {{- end }}
-    {{- $jobSucceeded := gt (int (dig "status" "succeeded" 0 $job)) 0 }}
-    {{- $jobActive := gt (int (dig "status" "active" 0 $job)) 0 }}
 
     {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
     {{/* ##  shows a minor change, so a non-EUS curator already running ControlPlane for the target keeps it two-stage. ## */}}
@@ -124,7 +132,7 @@ object-templates-raw: |
     {{- if $cpDone }}
       {{- if not $twoStage }}
         {{- $done = true }}
-      {{- else if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $jobSucceeded }}
+      {{- else if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
         {{- $done = true }}
       {{- end }}
     {{- end }}
@@ -136,7 +144,7 @@ object-templates-raw: |
         {{- $stage = "single" }}
       {{- else if not $cpDone }}
         {{- $stage = "A" }}
-      {{- else if and $ours (eq $exType "ControlPlane") $jobActive }}
+      {{- else if and $ours (eq $exType "ControlPlane") $ccRunning }}
         {{- $stage = "wait" }}
       {{- else }}
         {{- $stage = "B" }}
@@ -172,7 +180,7 @@ object-templates-raw: |
           "reset" $reset
           "ccNs" $ccNs
           "desired" $desired
-          "channel" $channel
+          "channel" (ternary "" $channel (eq $channel $curChannel))
           "upstream" $upstream
           "intermediate" $newInter
           "upgradeType" $upgradeType
