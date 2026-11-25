@@ -108,16 +108,18 @@ object-templates-raw: |
     {{- $ours := eq (dig "metadata" "labels" "cluster-upgrade.bry-tam.io/managed-by" "" $cc) "cluster-upgrade" }}
     {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
     {{- $exDesired := dig "spec" "upgrade" "desiredUpdate" "" $cc }}
-    {{- $jobName := dig "spec" "curatorJob" "" $cc }}
-    {{- $job := dict }}
-    {{- if $jobName }}
-      {{- $job = lookup "batch/v1" "Job" $ccNs $jobName }}
-    {{- end }}
-    {{- $jobSucceeded := gt (int (dig "status" "succeeded" 0 $job)) 0 }}
-    {{- $jobFailed := false }}
-    {{- range $c := (dig "status" "conditions" (list) $job) }}
-      {{- if and (eq $c.type "Failed") (eq $c.status "True") }}
-        {{- $jobFailed = true }}
+    {{- $ccFinished := false }}
+    {{- $ccFailed := false }}
+    {{- $ccRunning := ne (dig "spec" "curatorJob" "" $cc) "" }}
+    {{- range $c := (dig "status" "conditions" (list) $cc) }}
+      {{- if eq $c.type "clustercurator-job" }}
+        {{- if and (eq $c.status "True") (eq $c.reason "Job_has_finished") }}
+          {{- $ccFinished = true }}
+        {{- else if and (eq $c.status "True") (eq $c.reason "Job_failed") }}
+          {{- $ccFailed = true }}
+        {{- else if eq $c.status "False" }}
+          {{- $ccRunning = true }}
+        {{- end }}
       {{- end }}
     {{- end }}
 
@@ -127,7 +129,7 @@ object-templates-raw: |
     {{- end }}
     {{- $twoStage := or $minorChange (ne $inter "") $force (and $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $curOk (eq $curVer $desired) }}
-    {{- $done := and $cpDone (or (not $twoStage) (and $ours (eq $exType "NodePools") (eq $exDesired $desired) $jobSucceeded)) }}
+    {{- $done := and $cpDone (or (not $twoStage) (and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning))) }}
 
     {{/* ##  The upgrade or the curator reported a failure ## */}}
     {{- if dig "upgradeFailed" false $ocp }}
@@ -144,17 +146,19 @@ object-templates-raw: |
           ocp:
             upgradeFailed: false
     {{- end }}
-    {{- if $jobFailed }}
+    {{- if $ccFailed }}
 
   - complianceType: musthave
     objectDefinition:
-      apiVersion: batch/v1
-      kind: Job
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
       metadata:
-        name: '{{ $jobName }}'
+        name: '{{ $name }}'
         namespace: '{{ $ccNs }}'
       status:
-        failed: 0
+        conditions:
+          - type: clustercurator-job
+            reason: Job_has_finished
     {{- end }}
 
     {{/* ##  The window has closed and the cluster (and for two-stage upgrades its pools) has not reached the target ## */}}
