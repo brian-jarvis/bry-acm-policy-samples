@@ -1,0 +1,239 @@
+---
+object-templates-raw: |
+  {{/* ##  Prefix used by every label and annotation this policy reads from the ManagedCluster ## */}}
+  {{- $p := "cluster-upgrade.bry-tam.io/" }}
+  {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+  {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Global controls are annotations on the hub ManagedCluster (local-cluster) ## */}}
+  {{- $hubMc := lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "local-cluster" }}
+  {{- $globalPaused := eq (dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc) "true" }}
+  {{- $maxWaveAnn := dig "metadata" "annotations" (printf "%smax-wave" $p) "" $hubMc }}
+  {{- $maxWave := atoi $maxWaveAnn }}
+
+  {{/* ##  Map of HostedCluster name to namespace. Only looked up when the HyperShift CRD exists. ## */}}
+  {{- $hostedNs := dict }}
+  {{- if (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "hostedclusters.hypershift.openshift.io") }}
+    {{- range $hc := (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" "" "").items }}
+      {{- $_ := set $hostedNs $hc.metadata.name $hc.metadata.namespace }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Pass 1: derive the state of every opted-in cluster. ## */}}
+  {{- $state := dict }}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true" $p)).items }}
+    {{- $name := $mc.metadata.name }}
+    {{- if eq $name "local-cluster" }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $ann := dig "metadata" "annotations" (dict) $mc }}
+    {{- $desired := dig (printf "%sdesired-version" $p) "" $ann }}
+    {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
+    {{- $channel := dig (printf "%schannel" $p) "" $ann }}
+    {{- $waveAnn := dig (printf "%swave" $p) "1" $ann }}
+    {{- $ws := dig (printf "%swindow-start" $p) "" $ann }}
+    {{- $we := dig (printf "%swindow-end" $p) "" $ann }}
+    {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
+    {{- $timeoutAnn := dig (printf "%smonitor-timeout" $p) "" $ann }}
+    {{- $upstream := dig (printf "%supstream" $p) "" $ann }}
+    {{- $allowNR := eq (dig (printf "%sallow-not-recommended" $p) "false" $ann) "true" }}
+    {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
+    {{- $force := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
+
+    {{/* ##  Validate the contract. Invalid clusters are never acted on and block later waves. ## */}}
+    {{- $wsT := toDate $layout $ws }}
+    {{- $weT := toDate $layout $we }}
+    {{- $valid := and (regexMatch $semverRe $desired) (regexMatch $rfcRe $ws) (regexMatch $rfcRe $we) (regexMatch `^[0-9]+$` $waveAnn) (not $wsT.IsZero) (not $weT.IsZero) ($weT.After $wsT) }}
+    {{- if $inter }}
+      {{- $valid = and $valid (regexMatch $semverRe $inter) }}
+    {{- end }}
+
+    {{/* ##  Hosted clusters have their curator in the HostedCluster namespace, standalone in the cluster namespace ## */}}
+    {{- $hosted := hasKey $hostedNs $name }}
+    {{- $ccNs := $name }}
+    {{- if $hosted }}
+      {{- $ccNs = index $hostedNs $name }}
+    {{- end }}
+
+    {{/* ##  Pools held during the control plane stage and released in stage B ## */}}
+    {{- $pools := list }}
+    {{- range $pn := (splitList "," $poolsAnn) }}
+      {{- if trim $pn }}
+        {{- $pools = append $pools (trim $pn) }}
+      {{- end }}
+    {{- end }}
+    {{- if and (empty $pools) $hosted }}
+      {{- range $np := (lookup "hypershift.openshift.io/v1beta1" "NodePool" $ccNs "").items }}
+        {{- if eq $np.spec.clusterName $name }}
+          {{- $pools = append $pools $np.metadata.name }}
+        {{- end }}
+      {{- end }}
+    {{- else if empty $pools }}
+      {{- $pools = list "worker" }}
+    {{- end }}
+    {{- if has "master" $pools }}
+      {{- $valid = false }}
+    {{- end }}
+
+    {{/* ##  Observed cluster version from ManagedClusterInfo ## */}}
+    {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
+    {{- $curVer := dig "version" "" $ocp }}
+    {{- $curOk := regexMatch $semverRe $curVer }}
+    {{- if and $valid $curOk }}
+      {{- if (semver $desired).LessThan (semver $curVer) }}
+        {{- $valid = false }}
+      {{- end }}
+    {{- end }}
+    {{- $minorChange := false }}
+    {{- if and $valid $curOk }}
+      {{- $cv := semver $curVer }}
+      {{- $dv := semver $desired }}
+      {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
+    {{- end }}
+
+    {{- $available := false }}
+    {{- range $c := (dig "status" "conditions" (list) $mc) }}
+      {{- if and (eq $c.type "ManagedClusterConditionAvailable") (eq $c.status "True") }}
+        {{- $available = true }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Existing curator is the memory of which stage we are in ## */}}
+    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $ccNs $name }}
+    {{- $ours := eq (dig "metadata" "labels" "cluster-upgrade.bry-tam.io/managed-by" "" $cc) "cluster-upgrade" }}
+    {{- $terminating := ne (dig "metadata" "deletionTimestamp" "" $cc) "" }}
+    {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
+    {{- $exDesired := dig "spec" "upgrade" "desiredUpdate" "" $cc }}
+    {{- $exInter := dig "spec" "upgrade" "intermediateUpdate" "" $cc }}
+    {{- $jobName := dig "spec" "curatorJob" "" $cc }}
+    {{- $job := dict }}
+    {{- if $jobName }}
+      {{- $job = lookup "batch/v1" "Job" $ccNs $jobName }}
+    {{- end }}
+    {{- $jobSucceeded := gt (int (dig "status" "succeeded" 0 $job)) 0 }}
+    {{- $jobActive := gt (int (dig "status" "active" 0 $job)) 0 }}
+
+    {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
+    {{/* ##  shows a minor change, so a non-EUS curator already running ControlPlane for the target keeps it two-stage. ## */}}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $cpDone := and $valid $curOk (eq $curVer $desired) }}
+
+    {{- $done := false }}
+    {{- if $cpDone }}
+      {{- if not $twoStage }}
+        {{- $done = true }}
+      {{- else if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $jobSucceeded }}
+        {{- $done = true }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Stage: single (z-stream), A (control plane, workers held), B (release workers), wait (stage A job still running) ## */}}
+    {{- $stage := "" }}
+    {{- if and $valid (not $done) }}
+      {{- if not $twoStage }}
+        {{- $stage = "single" }}
+      {{- else if not $cpDone }}
+        {{- $stage = "A" }}
+      {{- else if and $ours (eq $exType "ControlPlane") $jobActive }}
+        {{- $stage = "wait" }}
+      {{- else }}
+        {{- $stage = "B" }}
+      {{- end }}
+    {{- end }}
+
+    {{- $inWindow := and $valid ((now).After $wsT) ((now).Before $weT) }}
+    {{- $upgradeType := "" }}
+    {{- $newInter := "" }}
+    {{- $timeout := 120 }}
+    {{- if eq $stage "A" }}
+      {{- $upgradeType = "ControlPlane" }}
+      {{- $newInter = $inter }}
+      {{- if $inter }}
+        {{- $timeout = 240 }}
+      {{- end }}
+    {{- else if eq $stage "B" }}
+      {{- $upgradeType = "NodePools" }}
+      {{- $timeout = 240 }}
+    {{- end }}
+    {{- if gt (atoi $timeoutAnn) 0 }}
+      {{- $timeout = atoi $timeoutAnn }}
+    {{- end }}
+
+    {{/* ##  Intermediate updates cannot be added, removed or have the desired update changed on an existing curator ## */}}
+    {{- $reset := and $ours (or (ne $exInter $newInter) (and (ne $exInter "") (ne $exDesired $desired))) }}
+
+    {{- $_ := set $state $name (dict
+          "wave" (atoi $waveAnn)
+          "hold" $hold
+          "done" $done
+          "eligible" (and $valid (has $stage (list "single" "A" "B")) $available $inWindow (not $hold) (not $terminating))
+          "reset" $reset
+          "ccNs" $ccNs
+          "desired" $desired
+          "channel" $channel
+          "upstream" $upstream
+          "intermediate" $newInter
+          "upgradeType" $upgradeType
+          "pools" (and (ne $upgradeType "") $pools)
+          "timeout" $timeout
+          "allowNR" $allowNR) }}
+  {{- end }}
+
+  {{/* ##  Pass 2: emit curators for clusters that are eligible and not blocked by an earlier wave. ## */}}
+  {{- range $name, $s := $state }}
+    {{- $blocked := false }}
+    {{- range $other, $o := $state }}
+      {{- if and (lt $o.wave $s.wave) (not $o.hold) (not $o.done) }}
+        {{- $blocked = true }}
+      {{- end }}
+    {{- end }}
+
+    {{- if and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
+      {{- if $s.reset }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $s.ccNs }}'
+      {{- else }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $s.ccNs }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+        {{- if $s.allowNR }}
+        annotations:
+          cluster.open-cluster-management.io/upgrade-allow-not-recommended-versions: 'true'
+        {{- end }}
+      spec:
+        desiredCuration: upgrade
+        upgrade:
+          desiredUpdate: '{{ $s.desired }}'
+          upgradeType: '{{ $s.upgradeType }}'
+          monitorTimeout: {{ $s.timeout }}
+        {{- if $s.channel }}
+          channel: '{{ $s.channel }}'
+        {{- end }}
+        {{- if $s.upstream }}
+          upstream: '{{ $s.upstream }}'
+        {{- end }}
+        {{- if $s.intermediate }}
+          intermediateUpdate: '{{ $s.intermediate }}'
+        {{- end }}
+        {{- if $s.pools }}
+          nodePoolNames: {{ toJson $s.pools }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+

@@ -1,0 +1,50 @@
+---
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: gen-policy-clusterupgrade
+policyDefaults:
+  namespace: bry-tam-policies
+  remediationAction: enforce
+  consolidateManifests: false
+  categories:
+    - "CM Configuration Management"
+  controls:
+    - "CM-3 Configuration Change Control"
+  standards:
+    - "NIST SP 800-53"
+  policyLabels:
+    policy_gen.name: cluster-upgrade
+  severity: medium
+  evaluationInterval:
+    compliant: 5m
+    noncompliant: 30s
+  policySets:
+    - cluster-upgrade
+
+placementBindingDefaults:
+  name: "cluster-upgrade-binding"
+
+policies:
+  - name: cluster-upgrade
+    description: "Upgrades opted-in managed clusters in waves and maintenance windows using a ClusterCurator on the hub. Minor and EUS upgrades upgrade the control plane first with the node pools held, then release the pools."
+    manifests:
+      - path: cluster-curator.yml
+        name: cluster-upgrade-curator
+
+  - name: cluster-upgrade-status
+    description: "Reports opted-in clusters with an invalid upgrade contract, a failed upgrade, or an upgrade that did not finish inside its maintenance window"
+    remediationAction: inform
+    categories:
+      - "CA Security Assessment and Authorization"
+    controls:
+      - "CA-7 Continuous Monitoring"
+    manifests:
+      - path: cluster-upgrade-status.yml
+        name: cluster-upgrade-status-eval
+
+policySets:
+  - name: cluster-upgrade
+    placement:
+      placementName: "env-bound-hub-placement"
+

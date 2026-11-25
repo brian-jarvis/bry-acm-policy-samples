@@ -1,0 +1,191 @@
+---
+object-templates-raw: |
+  {{/* ##  Prefix used by every label and annotation this policy reads from the ManagedCluster ## */}}
+  {{- $p := "cluster-upgrade.bry-tam.io/" }}
+  {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+  {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Map of HostedCluster name to namespace. Only looked up when the HyperShift CRD exists. ## */}}
+  {{- $hostedNs := dict }}
+  {{- if (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "hostedclusters.hypershift.openshift.io") }}
+    {{- range $hc := (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" "" "").items }}
+      {{- $_ := set $hostedNs $hc.metadata.name $hc.metadata.namespace }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Every finding below is a musthave for the healthy state, so an unhealthy cluster is reported as NonCompliant ## */}}
+  {{/* ##  against the object (and annotation) that needs attention. ## */}}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true" $p)).items }}
+    {{- $name := $mc.metadata.name }}
+    {{- if eq $name "local-cluster" }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $ann := dig "metadata" "annotations" (dict) $mc }}
+    {{- $desired := dig (printf "%sdesired-version" $p) "" $ann }}
+    {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
+    {{- $channel := dig (printf "%schannel" $p) "" $ann }}
+    {{- $waveAnn := dig (printf "%swave" $p) "1" $ann }}
+    {{- $ws := dig (printf "%swindow-start" $p) "" $ann }}
+    {{- $we := dig (printf "%swindow-end" $p) "" $ann }}
+    {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
+    {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
+    {{- $force := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
+    {{- if $hold }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
+    {{- $curVer := dig "version" "" $ocp }}
+    {{- $curOk := regexMatch $semverRe $curVer }}
+    {{- $wsT := toDate $layout $ws }}
+    {{- $weT := toDate $layout $we }}
+
+    {{/* ##  Contract validation. Each problem names the annotation that must be fixed. ## */}}
+    {{- $problems := dict }}
+    {{- if not (regexMatch $semverRe $desired) }}
+      {{- $_ := set $problems "desired-version" "<x.y.z version required>" }}
+    {{- else if and $curOk ((semver $desired).LessThan (semver $curVer)) }}
+      {{- $_ := set $problems "desired-version" "<must not be lower than the current version>" }}
+    {{- end }}
+    {{- if and $inter (not (regexMatch $semverRe $inter)) }}
+      {{- $_ := set $problems "intermediate-version" "<x.y.z version required>" }}
+    {{- end }}
+    {{- if not (regexMatch $rfcRe $ws) }}
+      {{- $_ := set $problems "window-start" "<RFC3339 timestamp required>" }}
+    {{- end }}
+    {{- if not (regexMatch $rfcRe $we) }}
+      {{- $_ := set $problems "window-end" "<RFC3339 timestamp required>" }}
+    {{- else if and (regexMatch $rfcRe $ws) (not ($weT.After $wsT)) }}
+      {{- $_ := set $problems "window-end" "<must be after window-start>" }}
+    {{- end }}
+    {{- if not (regexMatch `^[0-9]+$` $waveAnn) }}
+      {{- $_ := set $problems "wave" "<integer required>" }}
+    {{- end }}
+    {{- if has "master" (splitList "," (replace " " "" $poolsAnn)) }}
+      {{- $_ := set $problems "node-pools" "<master must not be listed>" }}
+    {{- end }}
+    {{- if and (regexMatch $semverRe $desired) $curOk }}
+      {{- $cv := semver $curVer }}
+      {{- $dv := semver $desired }}
+      {{- if $inter }}
+        {{- if not (hasPrefix "eus-" $channel) }}
+          {{- $_ := set $problems "channel" "<eus-x.y channel required with intermediate-version>" }}
+        {{- else if and (regexMatch $semverRe $inter) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
+          {{- $_ := set $problems "intermediate-version" "<EUS requires an even current minor, intermediate +1 and desired +2>" }}
+        {{- end }}
+      {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
+        {{- $_ := set $problems "intermediate-version" "<required to upgrade across more than one minor>" }}
+      {{- else if and (ne (int $dv.Minor) (int $cv.Minor)) (eq $channel "") }}
+        {{- $_ := set $problems "channel" "<required for a minor upgrade>" }}
+      {{- end }}
+    {{- end }}
+
+    {{- range $key, $msg := $problems }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $name }}'
+        annotations:
+          cluster-upgrade.bry-tam.io/{{ $key }}: '{{ $msg }}'
+    {{- end }}
+
+    {{/* ##  Everything below needs a valid contract ## */}}
+    {{- if $problems }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $hosted := hasKey $hostedNs $name }}
+    {{- $ccNs := $name }}
+    {{- if $hosted }}
+      {{- $ccNs = index $hostedNs $name }}
+    {{- end }}
+    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $ccNs $name }}
+    {{- $ours := eq (dig "metadata" "labels" "cluster-upgrade.bry-tam.io/managed-by" "" $cc) "cluster-upgrade" }}
+    {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
+    {{- $exDesired := dig "spec" "upgrade" "desiredUpdate" "" $cc }}
+    {{- $jobName := dig "spec" "curatorJob" "" $cc }}
+    {{- $job := dict }}
+    {{- if $jobName }}
+      {{- $job = lookup "batch/v1" "Job" $ccNs $jobName }}
+    {{- end }}
+    {{- $jobSucceeded := gt (int (dig "status" "succeeded" 0 $job)) 0 }}
+    {{- $jobFailed := false }}
+    {{- range $c := (dig "status" "conditions" (list) $job) }}
+      {{- if and (eq $c.type "Failed") (eq $c.status "True") }}
+        {{- $jobFailed = true }}
+      {{- end }}
+    {{- end }}
+
+    {{- $minorChange := false }}
+    {{- if $curOk }}
+      {{- $minorChange = ne (int (semver $curVer).Minor) (int (semver $desired).Minor) }}
+    {{- end }}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $cpDone := and $curOk (eq $curVer $desired) }}
+    {{- $done := and $cpDone (or (not $twoStage) (and $ours (eq $exType "NodePools") (eq $exDesired $desired) $jobSucceeded)) }}
+
+    {{/* ##  The upgrade or the curator reported a failure ## */}}
+    {{- if dig "upgradeFailed" false $ocp }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: internal.open-cluster-management.io/v1beta1
+      kind: ManagedClusterInfo
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $name }}'
+      status:
+        distributionInfo:
+          ocp:
+            upgradeFailed: false
+    {{- end }}
+    {{- if $jobFailed }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: '{{ $jobName }}'
+        namespace: '{{ $ccNs }}'
+      status:
+        failed: 0
+    {{- end }}
+
+    {{/* ##  The window has closed and the cluster (and for two-stage upgrades its pools) has not reached the target ## */}}
+    {{- if and (not $done) (regexMatch $rfcRe $we) ((now).After $weT) }}
+      {{- if and $cpDone $twoStage }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $ccNs }}'
+      spec:
+        upgrade:
+          upgradeType: NodePools
+          desiredUpdate: '{{ $desired }}'
+      {{- else }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: internal.open-cluster-management.io/v1beta1
+      kind: ManagedClusterInfo
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $name }}'
+      status:
+        distributionInfo:
+          ocp:
+            version: '{{ $desired }}'
+      {{- end }}
+    {{- end }}
+  {{- end }}
+
