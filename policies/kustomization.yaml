@@ -22,6 +22,7 @@ resources:
   - ./cluster-version/
   - ./gatekeeper/
   - ./cluster-health/
+  - ./cluster-upgrade/
   - ./security/
   - ./multicluster-data
   - ./virt-management/

@@ -17,7 +17,12 @@ Notes:
   - Deployed to all clusters via `env-bound-placement`
   - All four ConfigurationPolicies run in `InformOnly` mode; violations surface as policy
     non-compliance rather than triggering any remediation
-  - EUS (Extended Update Support) channels are handled specially: MCPs and nodes are allowed to
+  - Upgrades in progress are handled specially: while the ClusterVersion reports `Progressing=True`
+    or its newest `status.history` entry is `Partial`, non-master MCPs and their nodes are allowed to
+    be paused or lag behind, so control plane only upgrades (see the `cluster-upgrade` policy) do not
+    report as non-compliant. Once the upgrade has completed a paused or unfinished pool is reported
+    as non-compliant
+  - EUS (Extended Update Support) channels are also handled specially: MCPs and nodes are allowed to
     be paused on odd-numbered minor releases during an EUS upgrade path
 
 ## Implementation Details
@@ -35,16 +40,18 @@ configurable exclusion list (currently `aro` and `cert-manager`). For each opera
 that `Progressing` and `Degraded` are `False`, `Available` is `True`, and the operator version
 matches the desired cluster version.
 
-**`machine-config-pool-status`** — iterates all `MachineConfigPool` resources. Detects
-EUS upgrade pausing: the `master` MCP is never allowed to be paused; worker and custom MCPs
-may be paused on odd-numbered releases when the channel starts with `eus`. For non-paused pools,
-checks that `Updated` is `True`, `Updating` and `Degraded` are `False`, and
-`readyMachineCount` equals `machineCount`. For EUS-paused pools, only checks that degraded
-and unavailable counts are zero.
+**`machine-config-pool-status`** — iterates all `MachineConfigPool` resources. The `master` MCP
+is never allowed to be paused or to lag. Any other MCP is tolerated when a ClusterVersion upgrade is
+in progress (`Progressing=True` or newest history entry `Partial`), or when the channel starts with
+`eus`, the minor release is odd-numbered and the pool is paused. For tolerated pools, only checks
+that the `Degraded` conditions are `False` and the degraded machine count is zero. Otherwise checks
+that the pool is not paused, `Updated` is `True`, `Updating` and `Degraded` are `False`, unavailable
+machines are zero and `readyMachineCount` equals `machineCount`.
 
 **`node-status`** — iterates all nodes and matches each to its MachineConfigPool using the
 MCP's `nodeSelector` (supports both `matchLabels` and `matchExpressions`). Nodes matched by
 non-worker MCPs are verified first; remaining nodes fall back to the worker MCP's rendered
 config. For each node, checks that `currentConfig` and `desiredConfig` annotations match the
 MCP's rendered config name, `state` is `Done`, and all pressure conditions are `False` with
-`Ready` `True`.
+`Ready` `True`. Nodes of an MCP tolerated because an upgrade is in progress are only checked for the
+pressure conditions, as they are expected to reboot and move between rendered configs.
