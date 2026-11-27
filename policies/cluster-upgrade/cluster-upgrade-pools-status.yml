@@ -1,0 +1,29 @@
+---
+object-templates-raw: |
+  {{/* ##  Only stage B has something to confirm, the released pools must finish rolling out. ## */}}
+  {{- $stage := "{{hub dig "data" "stage" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+  {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+
+  {{- if eq $stage "B" }}
+    {{- range $pn := (splitList "," $pools) }}
+      {{- if and (trim $pn) (ne (trim $pn) "master") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: machineconfiguration.openshift.io/v1
+      kind: MachineConfigPool
+      metadata:
+        name: '{{ trim $pn }}'
+      spec:
+        paused: false
+      status:
+        conditions:
+          - type: Updated
+            status: 'True'
+
+          - type: Updating
+            status: 'False'
+      {{- end }}
+    {{- end }}
+  {{- end }}
+
