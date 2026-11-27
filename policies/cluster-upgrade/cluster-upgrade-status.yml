@@ -127,9 +127,21 @@ object-templates-raw: |
     {{- if $curOk }}
       {{- $minorChange = ne (int (semver $curVer).Minor) (int (semver $desired).Minor) }}
     {{- end }}
-    {{- $twoStage := or $minorChange (ne $inter "") $force (and $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
+    {{- $cmCurrent := and (not $hosted) (eq (dig "desired" "" $cm) $desired) }}
+    {{- $cmStage := dig "stage" "" $cm }}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "A" "B" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $curOk (eq $curVer $desired) }}
-    {{- $done := and $cpDone (or (not $twoStage) (and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning))) }}
+    {{- $done := false }}
+    {{- if $cpDone }}
+      {{- if not $twoStage }}
+        {{- $done = true }}
+      {{- else if $hosted }}
+        {{- $done = and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
+      {{- else }}
+        {{- $done = and $cmCurrent (eq $cmStage "done") }}
+      {{- end }}
+    {{- end }}
 
     {{/* ##  The upgrade or the curator reported a failure ## */}}
     {{- if dig "upgradeFailed" false $ocp }}
@@ -163,7 +175,7 @@ object-templates-raw: |
 
     {{/* ##  The window has closed and the cluster (and for two-stage upgrades its pools) has not reached the target ## */}}
     {{- if and (not $done) (regexMatch $rfcRe $we) ((now).After $weT) }}
-      {{- if and $cpDone $twoStage }}
+      {{- if and $cpDone $twoStage $hosted }}
 
   - complianceType: musthave
     objectDefinition:
@@ -176,6 +188,18 @@ object-templates-raw: |
         upgrade:
           upgradeType: NodePools
           desiredUpdate: '{{ $desired }}'
+      {{- else if and $cpDone $twoStage }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-stage
+        namespace: '{{ $name }}'
+      data:
+        stage: done
+        desired: '{{ $desired }}'
       {{- else }}
 
   - complianceType: musthave

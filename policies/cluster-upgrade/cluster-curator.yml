@@ -123,50 +123,110 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
 
+    {{/* ##  Standalone clusters keep the stage in a ConfigMap on the hub that the cluster-upgrade-pools policy reads to ## */}}
+    {{/* ##  pause and release the node pools. The curator only does the control plane, so this works on every MCE version. ## */}}
+    {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
+    {{- $cmStage := dig "stage" "" $cm }}
+    {{- $cmDesired := dig "desired" "" $cm }}
+    {{- $cmSince := dig "since" "" $cm }}
+    {{- $cmCurrent := and (not $hosted) (eq $cmDesired $desired) }}
+
+    {{/* ##  The replicated cluster-upgrade-pools policy is Compliant when the pools match the published stage ## */}}
+    {{- $poolsCompliant := false }}
+    {{- if not $hosted }}
+      {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
+        {{- if and (hasSuffix ".cluster-upgrade-pools" $pol.metadata.name) (eq (dig "status" "compliant" "" $pol) "Compliant") }}
+          {{- $poolsCompliant = true }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
     {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
-    {{/* ##  shows a minor change, so a non-EUS curator already running ControlPlane for the target keeps it two-stage. ## */}}
-    {{- $twoStage := or $minorChange (ne $inter "") $force (and $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{/* ##  shows a minor change, so the published stage (standalone) or a curator running ControlPlane (hosted) keeps it two-stage. ## */}}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "A" "B" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $valid $curOk (eq $curVer $desired) }}
 
     {{- $done := false }}
     {{- if $cpDone }}
       {{- if not $twoStage }}
         {{- $done = true }}
-      {{- else if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
+      {{- else if $hosted }}
+        {{- if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
+          {{- $done = true }}
+        {{- end }}
+      {{- else if and $cmCurrent (eq $cmStage "done") }}
         {{- $done = true }}
       {{- end }}
     {{- end }}
 
-    {{/* ##  Stage: single (z-stream), A (control plane, workers held), B (release workers), wait (stage A job still running) ## */}}
+    {{/* ##  Stage: single (z-stream), A (control plane, workers held), B (release workers), wait (hosted stage A job still running) ## */}}
+    {{/* ##  Standalone B starts once the curator finished, and stays B once published even if the curator disappears. ## */}}
+    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "B")) }}
     {{- $stage := "" }}
     {{- if and $valid (not $done) }}
       {{- if not $twoStage }}
         {{- $stage = "single" }}
       {{- else if not $cpDone }}
         {{- $stage = "A" }}
-      {{- else if and $ours (eq $exType "ControlPlane") $ccRunning }}
-        {{- $stage = "wait" }}
-      {{- else }}
+      {{- else if $hosted }}
+        {{- if and $ours (eq $exType "ControlPlane") $ccRunning }}
+          {{- $stage = "wait" }}
+        {{- else }}
+          {{- $stage = "B" }}
+        {{- end }}
+      {{- else if $curFinished }}
         {{- $stage = "B" }}
+      {{- else }}
+        {{- $stage = "A" }}
       {{- end }}
     {{- end }}
 
     {{- $inWindow := and $valid ((now).After $wsT) ((now).Before $weT) }}
     {{- $upgradeType := "" }}
-    {{- $newInter := "" }}
+    {{- $newInter := $inter }}
     {{- $timeout := 120 }}
-    {{- if eq $stage "A" }}
-      {{- $upgradeType = "ControlPlane" }}
-      {{- $newInter = $inter }}
-      {{- if $inter }}
+    {{- if $hosted }}
+      {{- $newInter = "" }}
+      {{- if eq $stage "A" }}
+        {{- $upgradeType = "ControlPlane" }}
+        {{- $newInter = $inter }}
+        {{- if $inter }}
+          {{- $timeout = 240 }}
+        {{- end }}
+      {{- else if eq $stage "B" }}
+        {{- $upgradeType = "NodePools" }}
         {{- $timeout = 240 }}
       {{- end }}
-    {{- else if eq $stage "B" }}
-      {{- $upgradeType = "NodePools" }}
+    {{- else if and (eq $stage "A") $inter }}
       {{- $timeout = 240 }}
     {{- end }}
     {{- if gt (atoi $timeoutAnn) 0 }}
       {{- $timeout = atoi $timeoutAnn }}
+    {{- end }}
+
+    {{/* ##  Standalone publishes the stage and holds the curator back in stage A until the pools are confirmed paused. ## */}}
+    {{/* ##  Stage B becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
+    {{- $publish := "" }}
+    {{- $emitCurator := has $stage (list "single" "A" "B") }}
+    {{- if and (not $hosted) $twoStage $valid (not $done) }}
+      {{- $emitCurator = false }}
+      {{- $ageSec := 0 }}
+      {{- if and $cmCurrent (eq $cmStage $stage) (not (toDate $layout $cmSince).IsZero) }}
+        {{- $ageSec = int (((now).Sub (toDate $layout $cmSince)).Seconds) }}
+      {{- end }}
+      {{- if eq $stage "A" }}
+        {{- $publish = "A" }}
+        {{- $emitCurator = and (ge $ageSec 60) $poolsCompliant }}
+      {{- else if eq $stage "B" }}
+        {{- $publish = "B" }}
+        {{- if and (ge $ageSec 60) $poolsCompliant }}
+          {{- $publish = "done" }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- $pubSince := (now).UTC.Format $layout }}
+    {{- if and $cmCurrent (eq $cmStage $publish) (not (toDate $layout $cmSince).IsZero) }}
+      {{- $pubSince = $cmSince }}
     {{- end }}
 
     {{/* ##  Intermediate updates cannot be added, removed or have the desired update changed on an existing curator ## */}}
@@ -181,10 +241,15 @@ object-templates-raw: |
           "ccNs" $ccNs
           "desired" $desired
           "channel" (ternary "" $channel (eq $channel $curChannel))
+          "channelAnn" $channel
           "upstream" $upstream
           "intermediate" $newInter
           "upgradeType" $upgradeType
           "pools" (and (ne $upgradeType "") $pools)
+          "poolsCsv" (join "," $pools)
+          "publish" $publish
+          "pubSince" $pubSince
+          "emitCurator" $emitCurator
           "timeout" $timeout
           "allowNR" $allowNR) }}
   {{- end }}
@@ -198,7 +263,28 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
 
-    {{- if and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
+    {{- $go := and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
+
+    {{- if or (and $go (has $s.publish (list "A" "B"))) (eq $s.publish "done") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-stage
+        namespace: '{{ $name }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        stage: '{{ $s.publish }}'
+        desired: '{{ $s.desired }}'
+        pools: '{{ $s.poolsCsv }}'
+        channel: '{{ $s.channelAnn }}'
+        since: '{{ $s.pubSince }}'
+    {{- end }}
+
+    {{- if and $go $s.emitCurator }}
       {{- if $s.reset }}
 
   - complianceType: mustnothave
@@ -227,8 +313,10 @@ object-templates-raw: |
         desiredCuration: upgrade
         upgrade:
           desiredUpdate: '{{ $s.desired }}'
-          upgradeType: '{{ $s.upgradeType }}'
           monitorTimeout: {{ $s.timeout }}
+        {{- if $s.upgradeType }}
+          upgradeType: '{{ $s.upgradeType }}'
+        {{- end }}
         {{- if $s.channel }}
           channel: '{{ $s.channel }}'
         {{- end }}
