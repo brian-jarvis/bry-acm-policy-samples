@@ -173,6 +173,33 @@ object-templates-raw: |
             reason: Job_has_finished
     {{- end }}
 
+    {{/* ##  Stage A has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
+    {{- if and (not $hosted) (not $done) $cmCurrent (eq $cmStage "A") }}
+      {{- $cmSince := toDate $layout (dig "since" "" $cm) }}
+      {{- if and (not $cmSince.IsZero) (gt (int ((now).Sub $cmSince).Seconds) 600) }}
+        {{- $poolsPolicy := "" }}
+        {{- $poolsCompliant := false }}
+        {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
+          {{- if hasSuffix ".cluster-upgrade-pools" $pol.metadata.name }}
+            {{- $poolsPolicy = $pol.metadata.name }}
+            {{- $poolsCompliant = eq (dig "status" "compliant" "" $pol) "Compliant" }}
+          {{- end }}
+        {{- end }}
+        {{- if not $poolsCompliant }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: policy.open-cluster-management.io/v1
+      kind: Policy
+      metadata:
+        name: '{{ default "cluster-upgrade-pools" $poolsPolicy }}'
+        namespace: '{{ $name }}'
+      status:
+        compliant: Compliant
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
     {{/* ##  The window has closed and the cluster (and for two-stage upgrades its pools) has not reached the target ## */}}
     {{- if and (not $done) (regexMatch $rfcRe $we) ((now).After $weT) }}
       {{- if and $cpDone $twoStage $hosted }}

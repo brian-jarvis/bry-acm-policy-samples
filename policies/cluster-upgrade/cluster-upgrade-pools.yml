@@ -6,9 +6,11 @@ object-templates-raw: |
   {{- $channel := "{{hub dig "data" "channel" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
   {{/* ##  Stage A holds the node pools while the control plane upgrades. The master pool is never touched. ## */}}
+  {{/* ##  A listed pool that does not exist is skipped so a typo never creates a pool, the status manifest reports it as missing. ## */}}
   {{- if eq $stage "A" }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
+        {{- if lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" (trim $pn) }}
 
   - complianceType: musthave
     objectDefinition:
@@ -18,6 +20,7 @@ object-templates-raw: |
         name: '{{ trim $pn }}'
       spec:
         paused: true
+        {{- end }}
       {{- end }}
     {{- end }}
 
@@ -25,6 +28,7 @@ object-templates-raw: |
   {{- else if eq $stage "B" }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
+        {{- if lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" (trim $pn) }}
 
   - complianceType: musthave
     objectDefinition:
@@ -34,6 +38,7 @@ object-templates-raw: |
         name: '{{ trim $pn }}'
       spec:
         paused: false
+        {{- end }}
       {{- end }}
     {{- end }}
     {{- if $channel }}
