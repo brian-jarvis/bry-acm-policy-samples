@@ -161,7 +161,8 @@ object-templates-raw: |
 
     {{/* ##  Stage: single (z-stream), A (control plane, workers held), B (release workers), wait (hosted stage A job still running) ## */}}
     {{/* ##  Standalone B starts once the curator finished, and stays B once published even if the curator disappears. ## */}}
-    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "B")) }}
+    {{/* ##  The controller starts no job when the cluster is already at the desired version, so control plane done and no job running also counts as finished. ## */}}
+    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "B")) (and (not $hosted) $cpDone (not $ccRunning)) }}
     {{- $stage := "" }}
     {{- if and $valid (not $done) }}
       {{- if not $twoStage }}
