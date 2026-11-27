@@ -17,7 +17,7 @@ policyDefaults:
     policy_gen.name: cluster-upgrade
   severity: medium
   evaluationInterval:
-    compliant: 5m
+    compliant: 1m
     noncompliant: 30s
   policySets:
     - cluster-upgrade
@@ -31,6 +31,19 @@ policies:
     manifests:
       - path: cluster-curator.yml
         name: cluster-upgrade-curator
+
+  - name: cluster-upgrade-pools
+    description: "Holds the worker node pools of standalone clusters during the control plane stage of a minor or EUS upgrade and releases them in the final stage, as published by the cluster-upgrade policy. Also restores the update channel after an EUS upgrade."
+    hubTemplateOptions:
+      serviceAccountName: cluster-upgrade-hub-serviceaccount
+    policySets:
+      - cluster-upgrade-pools
+    manifests:
+      - path: cluster-upgrade-pools.yml
+        name: cluster-upgrade-pools-hold
+      - path: cluster-upgrade-pools-status.yml
+        name: cluster-upgrade-pools-released
+        remediationAction: inform
 
   - name: cluster-upgrade-status
     description: "Reports opted-in clusters with an invalid upgrade contract, a failed upgrade, or an upgrade that did not finish inside its maintenance window"
@@ -47,4 +60,8 @@ policySets:
   - name: cluster-upgrade
     placement:
       placementName: "env-bound-hub-placement"
+
+  - name: cluster-upgrade-pools
+    placement:
+      placementName: "env-bound-nohub-placement"
 
