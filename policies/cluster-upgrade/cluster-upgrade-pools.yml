@@ -1,0 +1,51 @@
+---
+object-templates-raw: |
+  {{/* ##  The stage is published on the hub by the cluster-upgrade policy as the ConfigMap cluster-upgrade-stage in the cluster namespace ## */}}
+  {{- $stage := "{{hub dig "data" "stage" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+  {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+  {{- $channel := "{{hub dig "data" "channel" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+
+  {{/* ##  Stage A holds the node pools while the control plane upgrades. The master pool is never touched. ## */}}
+  {{- if eq $stage "A" }}
+    {{- range $pn := (splitList "," $pools) }}
+      {{- if and (trim $pn) (ne (trim $pn) "master") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: machineconfiguration.openshift.io/v1
+      kind: MachineConfigPool
+      metadata:
+        name: '{{ trim $pn }}'
+      spec:
+        paused: true
+      {{- end }}
+    {{- end }}
+
+  {{/* ##  Stage B releases the node pools and puts the channel back, an EUS upgrade leaves the cluster on a stable channel. ## */}}
+  {{- else if eq $stage "B" }}
+    {{- range $pn := (splitList "," $pools) }}
+      {{- if and (trim $pn) (ne (trim $pn) "master") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: machineconfiguration.openshift.io/v1
+      kind: MachineConfigPool
+      metadata:
+        name: '{{ trim $pn }}'
+      spec:
+        paused: false
+      {{- end }}
+    {{- end }}
+    {{- if $channel }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: config.openshift.io/v1
+      kind: ClusterVersion
+      metadata:
+        name: version
+      spec:
+        channel: '{{ $channel }}'
+    {{- end }}
+  {{- end }}
+
