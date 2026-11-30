@@ -72,7 +72,7 @@ object-templates-raw: |
       {{- if $inter }}
         {{- if not (hasPrefix "eus-" $channel) }}
           {{- $_ := set $problems "channel" "<eus-x.y channel required with intermediate-version>" }}
-        {{- else if and (regexMatch $semverRe $inter) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
+        {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
           {{- $_ := set $problems "intermediate-version" "<EUS requires an even current minor, intermediate +1 and desired +2>" }}
         {{- end }}
       {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
@@ -80,6 +80,19 @@ object-templates-raw: |
       {{- else if and (ne (int $dv.Minor) (int $cv.Minor)) (eq $channel "") }}
         {{- $_ := set $problems "channel" "<required for a minor upgrade>" }}
       {{- end }}
+    {{- end }}
+
+    {{/* ##  allow-not-recommended was renamed, the old key is ignored and must be removed so nobody expects a force from it ## */}}
+    {{- if hasKey $ann (printf "%sallow-not-recommended" $p) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $name }}'
+        annotations:
+          cluster-upgrade.bry-tam.io/allow-not-recommended: '<renamed to force-upgrade, the old key is ignored, remove it>'
     {{- end }}
 
     {{- range $key, $msg := $problems }}
