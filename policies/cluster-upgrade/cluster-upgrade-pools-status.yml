@@ -1,11 +1,11 @@
 ---
 object-templates-raw: |
-  {{/* ##  Stages A and B require every listed pool to exist, the hold policy never creates one. ## */}}
-  {{/* ##  Stage B also requires the released pools to finish rolling out. ## */}}
+  {{/* ##  The ControlPlane and NodePools stages require every listed pool to exist, the hold policy never creates one. ## */}}
+  {{/* ##  The NodePools stage also requires the released pools to finish rolling out. ## */}}
   {{- $stage := "{{hub dig "data" "stage" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
-  {{- if or (eq $stage "A") (eq $stage "B") }}
+  {{- if or (eq $stage "ControlPlane") (eq $stage "NodePools") }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
 
@@ -19,7 +19,7 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
-  {{- if eq $stage "B" }}
+  {{- if eq $stage "NodePools" }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
 

@@ -33,6 +33,7 @@ object-templates-raw: |
     {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
     {{- $channel := dig (printf "%schannel" $p) "" $ann }}
     {{- $waveAnn := dig (printf "%swave" $p) "1" $ann }}
+    {{- $waveGroup := default "default" (trim (dig (printf "%swave-group" $p) "" $ann)) }}
     {{- $ws := dig (printf "%swindow-start" $p) "" $ann }}
     {{- $we := dig (printf "%swindow-end" $p) "" $ann }}
     {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
@@ -42,7 +43,7 @@ object-templates-raw: |
     {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
     {{- $force := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
 
-    {{/* ##  Validate the contract. Invalid clusters are never acted on and block later waves. ## */}}
+    {{/* ##  Validate the contract. Invalid clusters are never acted on and block later waves of their wave group. ## */}}
     {{- $wsT := toDate $layout $ws }}
     {{- $weT := toDate $layout $we }}
     {{- $valid := and (regexMatch $semverRe $desired) (regexMatch $rfcRe $ws) (regexMatch $rfcRe $we) (regexMatch `^[0-9]+$` $waveAnn) (not $wsT.IsZero) (not $weT.IsZero) ($weT.After $wsT) }}
@@ -57,7 +58,7 @@ object-templates-raw: |
       {{- $ccNs = index $hostedNs $name }}
     {{- end }}
 
-    {{/* ##  Pools held during the control plane stage and released in stage B ## */}}
+    {{/* ##  Pools held during the ControlPlane stage and released in the NodePools stage ## */}}
     {{- $pools := list }}
     {{- range $pn := (splitList "," $poolsAnn) }}
       {{- if trim $pn }}
@@ -143,7 +144,7 @@ object-templates-raw: |
 
     {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
     {{/* ##  shows a minor change, so the published stage (standalone) or a curator running ControlPlane (hosted) keeps it two-stage. ## */}}
-    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "A" "B" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "ControlPlane" "NodePools" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $valid $curOk (eq $curVer $desired) }}
 
     {{- $done := false }}
@@ -159,26 +160,26 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
 
-    {{/* ##  Stage: single (z-stream), A (control plane, workers held), B (release workers), wait (hosted stage A job still running) ## */}}
-    {{/* ##  Standalone B starts once the curator finished, and stays B once published even if the curator disappears. ## */}}
+    {{/* ##  Stage: single (z-stream), ControlPlane (workers held), NodePools (release workers), wait (hosted ControlPlane job still running) ## */}}
+    {{/* ##  Standalone NodePools starts once the curator finished, and stays B once published even if the curator disappears. ## */}}
     {{/* ##  The controller starts no job when the cluster is already at the desired version, so control plane done and no job running also counts as finished. ## */}}
-    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "B")) (and (not $hosted) $cpDone (not $ccRunning)) }}
+    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "NodePools")) (and (not $hosted) $cpDone (not $ccRunning)) }}
     {{- $stage := "" }}
     {{- if and $valid (not $done) }}
       {{- if not $twoStage }}
         {{- $stage = "single" }}
       {{- else if not $cpDone }}
-        {{- $stage = "A" }}
+        {{- $stage = "ControlPlane" }}
       {{- else if $hosted }}
         {{- if and $ours (eq $exType "ControlPlane") $ccRunning }}
           {{- $stage = "wait" }}
         {{- else }}
-          {{- $stage = "B" }}
+          {{- $stage = "NodePools" }}
         {{- end }}
       {{- else if $curFinished }}
-        {{- $stage = "B" }}
+        {{- $stage = "NodePools" }}
       {{- else }}
-        {{- $stage = "A" }}
+        {{- $stage = "ControlPlane" }}
       {{- end }}
     {{- end }}
 
@@ -188,38 +189,38 @@ object-templates-raw: |
     {{- $timeout := 120 }}
     {{- if $hosted }}
       {{- $newInter = "" }}
-      {{- if eq $stage "A" }}
+      {{- if eq $stage "ControlPlane" }}
         {{- $upgradeType = "ControlPlane" }}
         {{- $newInter = $inter }}
         {{- if $inter }}
           {{- $timeout = 240 }}
         {{- end }}
-      {{- else if eq $stage "B" }}
+      {{- else if eq $stage "NodePools" }}
         {{- $upgradeType = "NodePools" }}
         {{- $timeout = 240 }}
       {{- end }}
-    {{- else if and (eq $stage "A") $inter }}
+    {{- else if and (eq $stage "ControlPlane") $inter }}
       {{- $timeout = 240 }}
     {{- end }}
     {{- if gt (atoi $timeoutAnn) 0 }}
       {{- $timeout = atoi $timeoutAnn }}
     {{- end }}
 
-    {{/* ##  Standalone publishes the stage and holds the curator back in stage A until the pools are confirmed paused. ## */}}
-    {{/* ##  Stage B becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
+    {{/* ##  Standalone publishes the stage and holds the curator back in the ControlPlane stage until the pools are confirmed paused. ## */}}
+    {{/* ##  The NodePools stage becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
     {{- $publish := "" }}
-    {{- $emitCurator := has $stage (list "single" "A" "B") }}
+    {{- $emitCurator := has $stage (list "single" "ControlPlane" "NodePools") }}
     {{- if and (not $hosted) $twoStage $valid (not $done) }}
       {{- $emitCurator = false }}
       {{- $ageSec := 0 }}
       {{- if and $cmCurrent (eq $cmStage $stage) (not (toDate $layout $cmSince).IsZero) }}
         {{- $ageSec = int (((now).Sub (toDate $layout $cmSince)).Seconds) }}
       {{- end }}
-      {{- if eq $stage "A" }}
-        {{- $publish = "A" }}
+      {{- if eq $stage "ControlPlane" }}
+        {{- $publish = "ControlPlane" }}
         {{- $emitCurator = and (ge $ageSec 60) $poolsCompliant }}
-      {{- else if eq $stage "B" }}
-        {{- $publish = "B" }}
+      {{- else if eq $stage "NodePools" }}
+        {{- $publish = "NodePools" }}
         {{- if and (ge $ageSec 60) $poolsCompliant }}
           {{- $publish = "done" }}
         {{- end }}
@@ -235,9 +236,10 @@ object-templates-raw: |
 
     {{- $_ := set $state $name (dict
           "wave" (atoi $waveAnn)
+          "waveGroup" $waveGroup
           "hold" $hold
           "done" $done
-          "eligible" (and $valid (has $stage (list "single" "A" "B")) $available $inWindow (not $hold) (not $terminating))
+          "eligible" (and $valid (has $stage (list "single" "ControlPlane" "NodePools")) $available $inWindow (not $hold) (not $terminating))
           "reset" $reset
           "ccNs" $ccNs
           "desired" $desired
@@ -259,14 +261,14 @@ object-templates-raw: |
   {{- range $name, $s := $state }}
     {{- $blocked := false }}
     {{- range $other, $o := $state }}
-      {{- if and (lt $o.wave $s.wave) (not $o.hold) (not $o.done) }}
+      {{- if and (eq $o.waveGroup $s.waveGroup) (lt $o.wave $s.wave) (not $o.hold) (not $o.done) }}
         {{- $blocked = true }}
       {{- end }}
     {{- end }}
 
     {{- $go := and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
 
-    {{- if or (and $go (has $s.publish (list "A" "B"))) (eq $s.publish "done") }}
+    {{- if or (and $go (has $s.publish (list "ControlPlane" "NodePools"))) (eq $s.publish "done") }}
 
   - complianceType: musthave
     objectDefinition:
