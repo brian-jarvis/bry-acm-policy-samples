@@ -1,8 +1,8 @@
 ---
 object-templates-raw: |
-  {{/* ##  Get the current or desired version of the cluster ## */}}
+  {{/* ##  Get the current or desired version of the cluster. spec.desiredUpdate.version can be set but empty, for example when only an image is pinned ## */}}
   {{- $cVer := (lookup "config.openshift.io/v1" "ClusterVersion" "" "version") }}
-  {{- $desiredVersion := semver (dig "desiredUpdate" "version" ($cVer.status.desired.version) $cVer.spec) }}
+  {{- $desiredVersion := semver (default $cVer.status.desired.version (dig "desiredUpdate" "version" "" $cVer.spec)) }}
 
   {{/* ##  Determine if an even numbered release by divide by two, and compare  if the result rounds up ## */}}
   {{- $isEvenRelease := (eq (div $desiredVersion.Minor 2 | toInt)  (div (add $desiredVersion.Minor 1) 2 | toInt)) }}

@@ -39,7 +39,8 @@ object-templates-raw: |
     {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
     {{- $timeoutAnn := dig (printf "%smonitor-timeout" $p) "" $ann }}
     {{- $upstream := dig (printf "%supstream" $p) "" $ann }}
-    {{- $allowNR := eq (dig (printf "%sallow-not-recommended" $p) "false" $ann) "true" }}
+    {{/* ##  force-upgrade makes the ClusterCurator annotation set ClusterVersion spec.desiredUpdate.force, which skips the update graph checks ## */}}
+    {{- $forceUpgrade := eq (dig (printf "%sforce-upgrade" $p) "false" $ann) "true" }}
     {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
     {{- $force := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
 
@@ -93,6 +94,19 @@ object-templates-raw: |
       {{- $cv := semver $curVer }}
       {{- $dv := semver $desired }}
       {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
+      {{/* ##  Keep these rules in sync with cluster-upgrade-status.yml, which reports them. A contract that breaks them is never acted on. ## */}}
+      {{/* ##  The EUS arithmetic only applies before the intermediate hop, the current minor moves during the upgrade. ## */}}
+      {{- if $inter }}
+        {{- if not (hasPrefix "eus-" $channel) }}
+          {{- $valid = false }}
+        {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
+          {{- $valid = false }}
+        {{- end }}
+      {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
+        {{- $valid = false }}
+      {{- else if and $minorChange (eq $channel "") }}
+        {{- $valid = false }}
+      {{- end }}
     {{- end }}
 
     {{- $available := false }}
@@ -232,7 +246,9 @@ object-templates-raw: |
     {{- end }}
 
     {{/* ##  Intermediate updates cannot be added, removed or have the desired update changed on an existing curator ## */}}
-    {{- $reset := and $ours (or (ne $exInter $newInter) (and (ne $exInter "") (ne $exDesired $desired))) }}
+    {{/* ##  A curator that still carries the force annotation from an earlier run is recreated, musthave cannot remove an annotation ## */}}
+    {{- $staleForce := and $ours (not $forceUpgrade) (eq (dig "metadata" "annotations" "cluster.open-cluster-management.io/upgrade-allow-not-recommended-versions" "" $cc) "true") (not $ccRunning) }}
+    {{- $reset := and $ours (or (ne $exInter $newInter) (and (ne $exInter "") (ne $exDesired $desired)) $staleForce) }}
 
     {{- $_ := set $state $name (dict
           "wave" (atoi $waveAnn)
@@ -254,7 +270,7 @@ object-templates-raw: |
           "pubSince" $pubSince
           "emitCurator" $emitCurator
           "timeout" $timeout
-          "allowNR" $allowNR) }}
+          "forceUpgrade" $forceUpgrade) }}
   {{- end }}
 
   {{/* ##  Pass 2: emit curators for clusters that are eligible and not blocked by an earlier wave. ## */}}
@@ -308,7 +324,7 @@ object-templates-raw: |
         namespace: '{{ $s.ccNs }}'
         labels:
           cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
-        {{- if $s.allowNR }}
+        {{- if $s.forceUpgrade }}
         annotations:
           cluster.open-cluster-management.io/upgrade-allow-not-recommended-versions: 'true'
         {{- end }}
