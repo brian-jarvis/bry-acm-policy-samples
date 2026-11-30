@@ -130,7 +130,7 @@ object-templates-raw: |
     {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
     {{- $cmCurrent := and (not $hosted) (eq (dig "desired" "" $cm) $desired) }}
     {{- $cmStage := dig "stage" "" $cm }}
-    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "A" "B" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "ControlPlane" "NodePools" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $curOk (eq $curVer $desired) }}
     {{- $done := false }}
     {{- if $cpDone }}
@@ -173,8 +173,8 @@ object-templates-raw: |
             reason: Job_has_finished
     {{- end }}
 
-    {{/* ##  Stage A has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
-    {{- if and (not $hosted) (not $done) $cmCurrent (eq $cmStage "A") }}
+    {{/* ##  The ControlPlane stage has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
+    {{- if and (not $hosted) (not $done) $cmCurrent (eq $cmStage "ControlPlane") }}
       {{- $cmSince := toDate $layout (dig "since" "" $cm) }}
       {{- if and (not $cmSince.IsZero) (gt (int ((now).Sub $cmSince).Seconds) 600) }}
         {{- $poolsPolicy := "" }}

@@ -5,9 +5,9 @@ object-templates-raw: |
   {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $channel := "{{hub dig "data" "channel" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
-  {{/* ##  Stage A holds the node pools while the control plane upgrades. The master pool is never touched. ## */}}
+  {{/* ##  The ControlPlane stage holds the node pools while the control plane upgrades. The master pool is never touched. ## */}}
   {{/* ##  A listed pool that does not exist is skipped so a typo never creates a pool, the status manifest reports it as missing. ## */}}
-  {{- if eq $stage "A" }}
+  {{- if eq $stage "ControlPlane" }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
         {{- if lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" (trim $pn) }}
@@ -24,8 +24,8 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
 
-  {{/* ##  Stage B releases the node pools and puts the channel back, an EUS upgrade leaves the cluster on a stable channel. ## */}}
-  {{- else if eq $stage "B" }}
+  {{/* ##  The NodePools stage releases the node pools and puts the channel back, an EUS upgrade leaves the cluster on a stable channel. ## */}}
+  {{- else if eq $stage "NodePools" }}
     {{- range $pn := (splitList "," $pools) }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
         {{- if lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" (trim $pn) }}
