@@ -13,25 +13,6 @@ placementBindingDefaults:
   name: "cluster-maintenance-binding"
 
 policies:
-  - name: clean-clusterrolebindings
-    remediationAction: inform
-    manifests:
-      - path: clean-clusterrolebinding.yml
-
-  - name: clean-rolebindings
-    remediationAction: inform
-    manifests:
-      - path: clean-rolebinding.yml
-
-  - name: alert-clusterrole-unused
-    manifests:
-      - path: alert-clusterrole-unused.yml
-
-  - name: clean-groups
-    remediationAction: inform
-    manifests:
-      - path: clean-groups.yml
-
   - name: clean-failed-pods
     remediationAction: enforce
     manifests:
