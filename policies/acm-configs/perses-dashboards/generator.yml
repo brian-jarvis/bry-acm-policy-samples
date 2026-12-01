@@ -52,6 +52,10 @@ policies:
         name: perses-dashboard-ocp-lifecycle
         complianceType: mustonlyhave
 
+      - path: acm-policy-controller-perses.yml
+        name: perses-dashboard-acm-policy-controller
+        complianceType: mustonlyhave
+
       - path: ovn-metrics-scrapeconfig.yml
         name: perses-dashboard-ovn-metrics-scrapeconfig
         complianceType: mustonlyhave
@@ -74,6 +78,10 @@ policies:
 
       - path: ocp-lifecycle-metrics-scrapeconfig.yml
         name: perses-dashboard-ocp-lifecycle-metrics-scrapeconfig
+        complianceType: mustonlyhave
+
+      - path: config-policy-controller-metrics-scrapeconfig.yml
+        name: perses-dashboard-config-policy-controller-metrics-scrapeconfig
         complianceType: mustonlyhave
 
 policySets:
