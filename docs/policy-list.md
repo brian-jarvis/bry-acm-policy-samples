@@ -28,7 +28,7 @@ This doc gives a listing of all policies in the repo along with a brief descript
   | [kubeadmin Config CA Trust](../policies/acm-configs/kubeadmin-config-trustca/)    | Updates the kubeadmin secret for `ManagedClusters` to include the CA from the Global Cluster Proxy so ACM maintains trust when the API cert is updated to a corporate certificate. |
   | [Managed ServiceAccount](../policies/acm-configs/managedserviceaccount/)          | Ensures the ManagedServiceAccount add-on component is enabled. |
   | [Multicluster CoreDNS Service Data](../policies/multicluster-data/)               | Aggregates CoreDNS LoadBalancer endpoints from service-mesh-federation clusters via `ManagedClusterView` and distributes the resulting DNS configuration secret to all clusters. |
-  | [Policy Alerts](../policies/acm-configs/policy-alerts/)                           | Creates an example `PrometheusRule` that generates an alert for every non-compliant Policy. |
+  | [Policy Alerts](../policies/acm-configs/policy-alerts/)                           | Creates an example `PrometheusRule` that generates an alert for every non-compliant Policy, and alerts when the config-policy-controller is starved (queue backlog, high queue wait). |
   | [Remove kubeadmin Password](../policies/acm-configs/remove-kubeadmin-pass/)       | Removes the kubeadmin password and reference from `ClusterDeployment`. |
 
 ## Application Defaults

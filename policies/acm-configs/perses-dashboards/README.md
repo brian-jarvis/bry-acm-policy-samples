@@ -35,6 +35,7 @@ cluster, and every panel's PromQL query is scoped to it as well. See
 | etcd Cluster Info | `etcd-on-cluster-dashboard.json` | `etcd-on-cluster-dashboard` | `etcd-metrics` |
 | API Performance | `api-performance-overview.json` | `api-performance-overview` | `api-performance-metrics` |
 | OpenShift & operator lifecycle | sourced from [brian-jarvis/ocp-lifecycle-dashboard](https://github.com/brian-jarvis/ocp-lifecycle-dashboard) (not vendored here) | `ocp-lifecycle` | `ocp-lifecycle-metrics` |
+| ACM policy controller performance | none, written natively for Perses | `acm-policy-controller-performance` | `config-policy-controller-metrics` |
 
 The "OpenShift Cluster Health" dashboard (formerly "OpenShift Performance") is a high-level single-cluster
 health view rather than a performance deep dive. Per-component and per-node performance lives in
@@ -305,6 +306,21 @@ Once an upgrade brings `PivotByLabel` into the deployed version, `Operator × Op
 `OpenShift minors: phase end dates` should be rebuilt to use it instead of the hardcoded
 one-query-per-column-value workaround described above, eliminating the periodic version-list maintenance
 burden entirely.
+
+The "ACM policy controller performance" dashboard is the only one written natively for Perses rather
+than converted from a Grafana dashboard, so it has no source JSON. It shows why ConfigurationPolicies
+are evaluated late (starvation of the `config-policy-controller`). Sections:
+
+- **Starvation overview** — queue depth, p99 queue wait, workers busy and worker utilization tiles.
+- **Queue** — queue depth over time and p50/p90/p99 queue wait time.
+- **Workers** — active workers against the configured maximum, and worker utilization over time.
+- **Most expensive policies** — top 10 policies by total evaluation time and by time per evaluation (tables),
+  and top 10 by share of worker time and by evaluations per minute (time series).
+
+Its `interval` variable is `15m, 30m, 1h, 3h` (default `30m`) instead of the scale described in
+[Dynamic intervals](#dynamic-intervals): federated metrics reach the hub's Thanos about every 5 minutes,
+so shorter range windows hold too few samples. For second-level detail query the cluster's own
+Prometheus. The matching alerts are in [ACM Policy Prometheus Alerts](../policy-alerts/).
 
 ### ScrapeConfigs
 

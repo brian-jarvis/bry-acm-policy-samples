@@ -1,0 +1,590 @@
+---
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  namespace: open-cluster-management-observability
+  name: acm-policy-controller-performance
+  labels:
+    managed-by: bry-tam-policies
+spec:
+  config:
+    display:
+      name: bry-tam / ACM policy controller performance dashboard
+      description: 'Health of the ACM config-policy-controller on one cluster: how long ConfigurationPolicy evaluations wait in the queue, how busy the workers are, and which policies are the most expensive. Use it to find out why policies are evaluated late (starvation). Metrics are federated to the hub about every 5 minutes, so the interval variable starts at 15m. For second-level detail use the PromQL on the cluster itself. Requires config-policy-controller-metrics-scrapeconfig.yml.'
+    variables:
+    - kind: ListVariable
+      spec:
+        allowAllValue: false
+        allowMultiple: false
+        display:
+          hidden: false
+          name: cluster
+        name: cluster
+        plugin:
+          kind: PrometheusLabelValuesVariable
+          spec:
+            datasource:
+              kind: PrometheusDatasource
+              name: rbac-query-proxy-datasource
+            labelName: name
+            matchers:
+            - acm_managed_cluster_labels{openshiftVersion_major!="3"}
+    - kind: ListVariable
+      spec:
+        display:
+          name: interval
+          hidden: false
+        defaultValue: 30m
+        allowAllValue: false
+        allowMultiple: false
+        plugin:
+          kind: StaticListVariable
+          spec:
+            values:
+            - 15m
+            - 30m
+            - 1h
+            - 3h
+        name: interval
+    panels:
+      overview_queue_depth:
+        kind: Panel
+        spec:
+          display:
+            name: Queue depth
+            description: Number of ConfigurationPolicy evaluations waiting for a free worker right now. 0 is healthy. A value that stays above 0 means the controller cannot keep up and policies are evaluated late.
+          plugin:
+            kind: StatChart
+            spec:
+              calculation: last-number
+              colorMode: value
+              format:
+                unit: decimal
+              sparkline: {}
+              thresholds:
+                defaultColor: '#73bf69'
+                steps:
+                - value: 1
+                  color: '#ff9830'
+                - value: 10
+                  color: '#f2495c'
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(workqueue_depth{cluster="$cluster",name="configuration-policy-controller"})
+                  seriesNameFormat: Queue depth
+      overview_queue_wait:
+        kind: Panel
+        spec:
+          display:
+            name: Queue wait (p99)
+            description: 99th percentile time a ConfigurationPolicy waited in the queue before a worker picked it up, over the selected interval. A few seconds is healthy. Above 60 seconds policy compliance is stale and time-sensitive automation such as cluster upgrades is delayed.
+          plugin:
+            kind: StatChart
+            spec:
+              calculation: last-number
+              colorMode: value
+              format:
+                unit: seconds
+                decimalPlaces: 1
+              sparkline: {}
+              thresholds:
+                defaultColor: '#73bf69'
+                steps:
+                - value: 60
+                  color: '#ff9830'
+                - value: 300
+                  color: '#f2495c'
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: histogram_quantile(0.99, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{cluster="$cluster",name="configuration-policy-controller"}[$interval])))
+                  seriesNameFormat: p99
+      overview_workers_busy:
+        kind: Panel
+        spec:
+          display:
+            name: Workers busy
+            description: Workers currently evaluating a policy as a share of the configured maximum (the add-on defaults to 2). 100% means no worker is free, so new evaluations queue.
+          plugin:
+            kind: StatChart
+            spec:
+              calculation: last-number
+              colorMode: value
+              format:
+                unit: percent-decimal
+              sparkline: {}
+              thresholds:
+                defaultColor: '#73bf69'
+                steps:
+                - value: 0.5
+                  color: '#ff9830'
+                - value: 1
+                  color: '#f2495c'
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(controller_runtime_active_workers{cluster="$cluster",controller="configuration-policy-controller"}) / sum(controller_runtime_max_concurrent_reconciles{cluster="$cluster",controller="configuration-policy-controller"})
+                  seriesNameFormat: Busy
+      overview_utilization:
+        kind: Panel
+        spec:
+          display:
+            name: Worker utilization
+            description: Share of total worker time spent evaluating policies over the selected interval (evaluation seconds per second divided by the number of workers). Sustained values above 85% leave no headroom, and the queue grows whenever evaluations bunch up.
+          plugin:
+            kind: StatChart
+            spec:
+              calculation: last-number
+              colorMode: value
+              format:
+                unit: percent-decimal
+              sparkline: {}
+              thresholds:
+                defaultColor: '#73bf69'
+                steps:
+                - value: 0.6
+                  color: '#ff9830'
+                - value: 0.85
+                  color: '#f2495c'
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(rate(controller_runtime_reconcile_time_seconds_sum{cluster="$cluster",controller="configuration-policy-controller"}[$interval])) / sum(controller_runtime_max_concurrent_reconciles{cluster="$cluster",controller="configuration-policy-controller"})
+                  seriesNameFormat: Utilization
+      queue_depth:
+        kind: Panel
+        spec:
+          display:
+            name: Queue depth over time
+            description: Evaluations waiting for a worker, summed over both queue priorities. Spikes right after policies are created or changed are normal. A queue that does not drain is starvation.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+                - last
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(workqueue_depth{cluster="$cluster",name="configuration-policy-controller"})
+                  seriesNameFormat: Queue depth
+      queue_wait:
+        kind: Panel
+        spec:
+          display:
+            name: Queue wait time
+            description: Median, 90th and 99th percentile time an evaluation waited in the queue before a worker started it. The gap between p50 and p99 shows whether a few policies are being starved while most run on time.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+                - last
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: seconds
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: histogram_quantile(0.5, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{cluster="$cluster",name="configuration-policy-controller"}[$interval])))
+                  seriesNameFormat: p50
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: histogram_quantile(0.9, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{cluster="$cluster",name="configuration-policy-controller"}[$interval])))
+                  seriesNameFormat: p90
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: histogram_quantile(0.99, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{cluster="$cluster",name="configuration-policy-controller"}[$interval])))
+                  seriesNameFormat: p99
+      workers:
+        kind: Panel
+        spec:
+          display:
+            name: Active workers vs maximum
+            description: Workers that are evaluating a policy compared with the configured maximum. When the active line sits on the maximum line the controller is saturated.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+                - last
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(controller_runtime_active_workers{cluster="$cluster",controller="configuration-policy-controller"})
+                  seriesNameFormat: Active workers
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(controller_runtime_max_concurrent_reconciles{cluster="$cluster",controller="configuration-policy-controller"})
+                  seriesNameFormat: Max workers
+      utilization:
+        kind: Panel
+        spec:
+          display:
+            name: Worker utilization over time
+            description: Share of total worker time spent evaluating policies. 100% means every worker was busy the whole time. Compare with the queue depth to see whether load or a few slow policies cause the backlog.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+                - last
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: percent-decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: sum(rate(controller_runtime_reconcile_time_seconds_sum{cluster="$cluster",controller="configuration-policy-controller"}[$interval])) / sum(controller_runtime_max_concurrent_reconciles{cluster="$cluster",controller="configuration-policy-controller"})
+                  seriesNameFormat: Utilization
+      top_total_table:
+        kind: Panel
+        spec:
+          display:
+            name: Top 10 policies by total evaluation time
+            description: The 10 ConfigurationPolicies that used the most worker time over the selected interval, in seconds. These are the policies that starve everything else. Fix or throttle (evaluationInterval) the top entries first. Needs config-policy-controller-metrics-scrapeconfig.yml.
+          plugin:
+            kind: Table
+            spec:
+              density: compact
+              columnSettings:
+              - header: Policy
+                name: name
+                sort: asc
+                width: 320
+              - header: Evaluation time
+                name: value
+                sort: desc
+                width: 160
+                align: right
+                format:
+                  unit: seconds
+                  decimalPlaces: 0
+              - hide: true
+                name: timestamp
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: topk(10, sum by (name) (increase(config_policy_evaluation_seconds_total{cluster="$cluster"}[$interval])))
+                  seriesNameFormat: '{{name}}'
+      top_average_table:
+        kind: Panel
+        spec:
+          display:
+            name: Top 10 policies by time per evaluation
+            description: The 10 ConfigurationPolicies with the slowest single evaluation (average seconds per evaluation over the selected interval). Slow evaluations typically come from lookups of many objects. A slow policy that rarely runs matters less than the previous table suggests. Needs config-policy-controller-metrics-scrapeconfig.yml.
+          plugin:
+            kind: Table
+            spec:
+              density: compact
+              columnSettings:
+              - header: Policy
+                name: name
+                sort: asc
+                width: 320
+              - header: Seconds per evaluation
+                name: value
+                sort: desc
+                width: 160
+                align: right
+                format:
+                  unit: seconds
+                  decimalPlaces: 2
+              - hide: true
+                name: timestamp
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: topk(10, sum by (name) (increase(config_policy_evaluation_seconds_total{cluster="$cluster"}[$interval])) / (sum by (name) (increase(config_policy_evaluation_total{cluster="$cluster"}[$interval])) > 0))
+                  seriesNameFormat: '{{name}}'
+      top_share:
+        kind: Panel
+        spec:
+          display:
+            name: Top 10 policies by worker share over time
+            description: Worker time used by each of the 10 most expensive policies, where 100% is one full worker (the controller has 2 by default). Shows when a policy became expensive and which policies run together.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: percent-decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: topk(10, sum by (name) (rate(config_policy_evaluation_seconds_total{cluster="$cluster"}[$interval])))
+                  seriesNameFormat: '{{name}}'
+      top_rate:
+        kind: Panel
+        spec:
+          display:
+            name: Top 10 policies by evaluations per minute
+            description: How often each of the 10 most frequently evaluated policies runs. Non-compliant policies are re-evaluated every 10 seconds by default, so a permanently non-compliant policy that is also slow is the worst case. Set evaluationInterval on those.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: table
+                position: bottom
+                values:
+                - mean
+                - max
+              visual:
+                areaOpacity: 0.1
+                connectNulls: false
+                display: line
+                lineWidth: 1
+              yAxis:
+                format:
+                  unit: decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                    name: rbac-query-proxy-datasource
+                  query: topk(10, sum by (name) (rate(config_policy_evaluation_total{cluster="$cluster"}[$interval])) * 60)
+                  seriesNameFormat: '{{name}}'
+    layouts:
+    - kind: Grid
+      spec:
+        display:
+          title: Starvation overview
+          collapse:
+            open: true
+        items:
+        - x: 0
+          "y": 0
+          width: 6
+          height: 4
+          content:
+            $ref: '#/spec/panels/overview_queue_depth'
+        - x: 6
+          "y": 0
+          width: 6
+          height: 4
+          content:
+            $ref: '#/spec/panels/overview_queue_wait'
+        - x: 12
+          "y": 0
+          width: 6
+          height: 4
+          content:
+            $ref: '#/spec/panels/overview_workers_busy'
+        - x: 18
+          "y": 0
+          width: 6
+          height: 4
+          content:
+            $ref: '#/spec/panels/overview_utilization'
+    - kind: Grid
+      spec:
+        display:
+          title: Queue
+          collapse:
+            open: true
+        items:
+        - x: 0
+          "y": 0
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/queue_depth'
+        - x: 12
+          "y": 0
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/queue_wait'
+    - kind: Grid
+      spec:
+        display:
+          title: Workers
+          collapse:
+            open: true
+        items:
+        - x: 0
+          "y": 0
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/workers'
+        - x: 12
+          "y": 0
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/utilization'
+    - kind: Grid
+      spec:
+        display:
+          title: Most expensive policies
+          collapse:
+            open: true
+        items:
+        - x: 0
+          "y": 0
+          width: 12
+          height: 10
+          content:
+            $ref: '#/spec/panels/top_total_table'
+        - x: 12
+          "y": 0
+          width: 12
+          height: 10
+          content:
+            $ref: '#/spec/panels/top_average_table'
+        - x: 0
+          "y": 10
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/top_share'
+        - x: 12
+          "y": 10
+          width: 12
+          height: 8
+          content:
+            $ref: '#/spec/panels/top_rate'
+    duration: 6h

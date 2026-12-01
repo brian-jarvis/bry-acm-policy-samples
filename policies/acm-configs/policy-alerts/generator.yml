@@ -24,7 +24,22 @@ policies:
       - path: policy-prometheusrule.yml
         name: acm-alert-prometheusrule
 
+  - name: acm-policy-controller-alerts
+    description: "Alerts when the config-policy-controller is starved: a standing evaluation backlog or a high queue wait time"
+    remediationAction: enforce
+    policySets:
+      - acm-policy-controller-alerts-placements
+    configurationPolicyAnnotations:
+      policy.open-cluster-management.io/disable-templates: "true"
+    manifests:
+      - path: policy-controller-prometheusrule.yml
+        name: acm-alert-policy-controller-prometheusrule
+
 policySets:
   - name: acm-alerts-placements
     placement:
       placementName: "ft-acm-hub--active"
+
+  - name: acm-policy-controller-alerts-placements
+    placement:
+      placementName: "env-bound-placement"

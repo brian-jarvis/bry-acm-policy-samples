@@ -1,0 +1,45 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: open-cluster-management-policy-controller-alerts
+  namespace: open-cluster-management-agent-addon
+spec:
+  groups:
+    - name: ConfigPolicyControllerStarvation
+      rules:
+        - alert: ConfigPolicyControllerQueueBacklog
+          annotations:
+            summary: 'The config-policy-controller on {{ $labels.namespace }}/{{ $labels.pod }} has a standing evaluation backlog'
+            description: >-
+              {{ $value }} ConfigurationPolicy evaluations have been waiting in the queue for 15 minutes while
+              every worker is busy. Policies are evaluated late, so anything that depends on timely
+              evaluation (for example cluster-upgrade stage changes) is delayed. Open the
+              "ACM policy controller performance" dashboard and check the most expensive policies.
+          expr: >-
+            sum by (namespace, pod) (workqueue_depth{name="configuration-policy-controller"}) > 0
+            and on (namespace, pod)
+            sum by (namespace, pod) (controller_runtime_active_workers{controller="configuration-policy-controller"})
+            >= on (namespace, pod)
+            sum by (namespace, pod) (controller_runtime_max_concurrent_reconciles{controller="configuration-policy-controller"})
+          for: 15m
+          labels:
+            severity: warning
+
+        - alert: ConfigPolicyControllerQueueLatencyHigh
+          annotations:
+            summary: 'ConfigurationPolicy evaluations on {{ $labels.namespace }}/{{ $labels.pod }} wait more than a minute in the queue'
+            description: >-
+              The 99th percentile time a ConfigurationPolicy waits in the config-policy-controller queue
+              before a worker picks it up is {{ $value | humanizeDuration }}. The controller is starved:
+              policies are evaluated late and their compliance is stale. Open the
+              "ACM policy controller performance" dashboard and check the most expensive policies.
+          expr: >-
+            histogram_quantile(0.99,
+              sum by (le, namespace, pod) (
+                rate(workqueue_queue_duration_seconds_bucket{name="configuration-policy-controller"}[10m])
+              )
+            ) > 60
+          for: 10m
+          labels:
+            severity: warning
