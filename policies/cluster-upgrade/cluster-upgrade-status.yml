@@ -126,6 +126,8 @@ object-templates-raw: |
           {{- $_ := set $problems "channel" "<eus-x.y channel required with intermediate-version>" }}
         {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
           {{- $_ := set $problems "intermediate-version" "<EUS requires an even current minor, intermediate +1 and desired +2>" }}
+        {{- else if and (regexMatch $semverRe $inter) (gt (int $cv.Minor) (int (semver $inter).Minor)) (ne $curVer $desired) }}
+          {{- $_ := set $problems "intermediate-version" "<the cluster is already past the intermediate version, remove it>" }}
         {{- end }}
       {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
         {{- $_ := set $problems "intermediate-version" "<required to upgrade across more than one minor>" }}

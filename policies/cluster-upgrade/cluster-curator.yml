@@ -101,6 +101,8 @@ object-templates-raw: |
           {{- $valid = false }}
         {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
           {{- $valid = false }}
+        {{- else if and (regexMatch $semverRe $inter) (gt (int $cv.Minor) (int (semver $inter).Minor)) (ne $curVer $desired) }}
+          {{- $valid = false }}
         {{- end }}
       {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
         {{- $valid = false }}
