@@ -41,7 +41,10 @@ object-templates-raw: |
         {{- end }}
       {{- end }}
     {{- end }}
-    {{- if $channel }}
+  {{- end }}
+
+  {{/* ##  The Channel stage sets the channel before the curator starts, the curator rejects a target the current channel does not offer. ## */}}
+  {{- if and $channel (or (eq $stage "Channel") (eq $stage "NodePools")) }}
 
   - complianceType: musthave
     objectDefinition:
@@ -51,6 +54,5 @@ object-templates-raw: |
         name: version
       spec:
         channel: '{{ $channel }}'
-    {{- end }}
   {{- end }}
 
