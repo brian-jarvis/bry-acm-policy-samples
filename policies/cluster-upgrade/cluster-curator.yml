@@ -163,6 +163,13 @@ object-templates-raw: |
     {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "ControlPlane" "NodePools" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $valid $curOk (eq $curVer $desired) }}
 
+    {{/* ##  Standalone gate: the channel is set on the cluster first (stage Channel, applied by cluster-upgrade-pools), then the curator waits until ## */}}
+    {{/* ##  the target is listed as available, the curator rejects a version that is not offered by the channel yet. ## */}}
+    {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
+    {{- $chanReady := or (eq $channel "") (eq $channel $curChannel) }}
+    {{- $offered := has $desired (dig "availableUpdates" (list) $ocp) }}
+    {{- $gateOpen := or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered)) }}
+
     {{- $done := false }}
     {{- if $cpDone }}
       {{- if not $twoStage }}
@@ -241,7 +248,12 @@ object-templates-raw: |
         {{- $ageSec = int (((now).Sub (toDate $layout $cmSince)).Seconds) }}
       {{- end }}
       {{- if eq $stage "ControlPlane" }}
-        {{- $publish = "ControlPlane" }}
+        {{/* ##  The pools are only paused once the curator can start, until then the stage stays Channel. A published ControlPlane stage is kept. ## */}}
+        {{- if or $gateOpen (and $cmCurrent (eq $cmStage "ControlPlane")) }}
+          {{- $publish = "ControlPlane" }}
+        {{- else }}
+          {{- $publish = "Channel" }}
+        {{- end }}
         {{- $emitCurator = and (ge $ageSec 60) $poolsCompliant }}
       {{- else if eq $stage "NodePools" }}
         {{- $publish = "NodePools" }}
@@ -249,6 +261,13 @@ object-templates-raw: |
           {{- $publish = "done" }}
         {{- end }}
       {{- end }}
+    {{- else if and (not $hosted) $valid (not $done) (not $twoStage) (not $chanReady) }}
+      {{- $publish = "Channel" }}
+    {{- else if and (not $hosted) $valid $cpDone $cmCurrent (eq $cmStage "Channel") }}
+      {{- $publish = "done" }}
+    {{- end }}
+    {{- if not $gateOpen }}
+      {{- $emitCurator = false }}
     {{- end }}
     {{- $pubSince := (now).UTC.Format $layout }}
     {{- if and $cmCurrent (eq $cmStage $publish) (not (toDate $layout $cmSince).IsZero) }}
@@ -270,7 +289,7 @@ object-templates-raw: |
           "ccNs" $ccNs
           "desired" $desired
           "curatorDesired" $curatorDesired
-          "channel" (ternary "" $channel (eq $channel $curChannel))
+          "channel" (ternary "" $channel (or (not $hosted) (eq $channel $curChannel)))
           "channelAnn" $channel
           "upstream" $upstream
           "intermediate" $newInter
@@ -295,7 +314,7 @@ object-templates-raw: |
 
     {{- $go := and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
 
-    {{- if or (and $go (has $s.publish (list "ControlPlane" "NodePools"))) (eq $s.publish "done") }}
+    {{- if or (and $go (has $s.publish (list "Channel" "ControlPlane" "NodePools"))) (eq $s.publish "done") }}
 
   - complianceType: musthave
     objectDefinition:
