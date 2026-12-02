@@ -203,13 +203,21 @@ object-templates-raw: |
     {{- $upgradeType := "" }}
     {{- $newInter := $inter }}
     {{- $timeout := 120 }}
+    {{/* ##  The hosted curator has no EUS path (intermediateUpdate would run the standalone Hive code), so hosted EUS is two ## */}}
+    {{/* ##  ControlPlane hops. Hop 1 targets the intermediate, hop 2 the desired version once the hop 1 job has ended. ## */}}
+    {{/* ##  The node pools are only touched by the NodePools stage, they skip the intermediate release. ## */}}
+    {{- $curatorDesired := $desired }}
     {{- if $hosted }}
       {{- $newInter = "" }}
       {{- if eq $stage "ControlPlane" }}
         {{- $upgradeType = "ControlPlane" }}
-        {{- $newInter = $inter }}
         {{- if $inter }}
           {{- $timeout = 240 }}
+          {{- if and $curOk (regexMatch $semverRe $inter) }}
+            {{- if or ((semver $curVer).LessThan (semver $inter)) (and $ours (eq $exDesired $inter) $ccRunning) }}
+              {{- $curatorDesired = $inter }}
+            {{- end }}
+          {{- end }}
         {{- end }}
       {{- else if eq $stage "NodePools" }}
         {{- $upgradeType = "NodePools" }}
@@ -261,6 +269,7 @@ object-templates-raw: |
           "reset" $reset
           "ccNs" $ccNs
           "desired" $desired
+          "curatorDesired" $curatorDesired
           "channel" (ternary "" $channel (eq $channel $curChannel))
           "channelAnn" $channel
           "upstream" $upstream
@@ -333,7 +342,7 @@ object-templates-raw: |
       spec:
         desiredCuration: upgrade
         upgrade:
-          desiredUpdate: '{{ $s.desired }}'
+          desiredUpdate: '{{ $s.curatorDesired }}'
           monitorTimeout: {{ $s.timeout }}
         {{- if $s.upgradeType }}
           upgradeType: '{{ $s.upgradeType }}'
