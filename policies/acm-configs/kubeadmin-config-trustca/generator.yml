@@ -6,6 +6,8 @@ metadata:
 policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
+  policyLabels:
+    policy_gen.name: kubeadmin-config-trustca
   policySets:
     - acm-kubeadmin-trustca
 

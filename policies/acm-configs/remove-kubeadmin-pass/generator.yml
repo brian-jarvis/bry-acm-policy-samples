@@ -6,6 +6,8 @@ metadata:
 policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
+  policyLabels:
+    policy_gen.name: remove-kubeadmin-pass
   policySets:
     - acm-remove-kubeadmin
 

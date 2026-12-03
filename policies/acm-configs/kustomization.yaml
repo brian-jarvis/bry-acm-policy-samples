@@ -14,3 +14,4 @@ resources:
   - ./kubeadmin-config-trustca/
   - ./set-cluster-debug-mode/
   - ./cluster-addon-config/
+  - ./hypershift-clusterapi/

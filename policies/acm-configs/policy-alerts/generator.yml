@@ -6,6 +6,8 @@ metadata:
 policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
+  policyLabels:
+    policy_gen.name: policy-alerts
   policySets:
     - acm-alerts-placements
 
