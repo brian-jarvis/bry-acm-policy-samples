@@ -2,7 +2,7 @@
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
 metadata:
-  name: gen-policy-clusterupgrade
+  name: gen-policy-clusterupgradecurator
 policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
@@ -14,26 +14,26 @@ policyDefaults:
   standards:
     - "NIST SP 800-53"
   policyLabels:
-    policy_gen.name: cluster-upgrade
+    policy_gen.name: cluster-upgrade-curator
   severity: medium
   evaluationInterval:
     compliant: 1m
     noncompliant: 30s
   policySets:
-    - cluster-upgrade
+    - cluster-upgrade-curator
 
 placementBindingDefaults:
-  name: "cluster-upgrade-binding"
+  name: "cluster-upgrade-curator-binding"
 
 policies:
-  - name: cluster-upgrade
-    description: "Upgrades opted-in managed clusters in waves and maintenance windows using a ClusterCurator on the hub. Minor and EUS upgrades upgrade the control plane first with the node pools held, then release the pools."
+  - name: cluster-upgrade-curator
+    description: "Upgrade engine for clusters that use a ClusterCurator (standalone and HyperShift hosted clusters). Acts on the plans published by cluster-upgrade-planner that are Ready. Minor and EUS upgrades upgrade the control plane first with the node pools held, then release the pools."
     manifests:
       - path: cluster-curator.yml
         name: cluster-upgrade-curator
 
   - name: cluster-upgrade-pools
-    description: "Holds the worker node pools of standalone clusters during the control plane stage of a minor or EUS upgrade and releases them in the final stage, as published by the cluster-upgrade policy. Also restores the update channel after an EUS upgrade."
+    description: "Holds the worker node pools of standalone clusters during the control plane stage of a minor or EUS upgrade and releases them in the final stage, as published by the cluster-upgrade-curator policy. Also restores the update channel after an EUS upgrade."
     hubTemplateOptions:
       serviceAccountName: cluster-upgrade-hub-serviceaccount
     policySets:
@@ -45,19 +45,19 @@ policies:
         name: cluster-upgrade-pools-released
         remediationAction: inform
 
-  - name: cluster-upgrade-status
-    description: "Reports opted-in clusters with an invalid upgrade contract, a failed upgrade, or an upgrade that did not finish inside its maintenance window"
+  - name: cluster-upgrade-curator-status
+    description: "Reports curator engine clusters where the hub reports the upgrade as failed, or where the control plane stage is waiting for the node pools policy"
     remediationAction: inform
     categories:
       - "CA Security Assessment and Authorization"
     controls:
       - "CA-7 Continuous Monitoring"
     manifests:
-      - path: cluster-upgrade-status.yml
-        name: cluster-upgrade-status-eval
+      - path: cluster-upgrade-curator-status.yml
+        name: cluster-upgrade-curator-status-eval
 
 policySets:
-  - name: cluster-upgrade
+  - name: cluster-upgrade-curator
     placement:
       placementName: "env-bound-hub-placement"
 

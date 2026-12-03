@@ -1,0 +1,62 @@
+---
+object-templates-raw: |
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Every finding below is a musthave for the healthy state, so an unhealthy cluster is reported as NonCompliant ## */}}
+  {{/* ##  against the object that needs attention. Contract problems, failed curators and missed windows are reported ## */}}
+  {{/* ##  for every engine by cluster-upgrade-planner-status. ## */}}
+  {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- $d := dig "data" (dict) $plan }}
+    {{- if or (ne (dig "engine" "" $d) "curator") (has (dig "state" "" $d) (list "Invalid" "Held")) }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $name := $plan.metadata.namespace }}
+    {{- $desired := dig "desired" "" $d }}
+    {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
+
+    {{/* ##  The hub reports the upgrade as failed ## */}}
+    {{- if dig "upgradeFailed" false $ocp }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: internal.open-cluster-management.io/v1beta1
+      kind: ManagedClusterInfo
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $name }}'
+      status:
+        distributionInfo:
+          ocp:
+            upgradeFailed: false
+    {{- end }}
+
+    {{/* ##  The ControlPlane stage has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
+    {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
+    {{- if and (eq (dig "stage" "" $cm) "ControlPlane") (eq (dig "desired" "" $cm) $desired) }}
+      {{- $cmSince := toDate $layout (dig "since" "" $cm) }}
+      {{- if and (not $cmSince.IsZero) (gt (int ((now).Sub $cmSince).Seconds) 600) }}
+        {{- $poolsPolicy := "" }}
+        {{- $poolsCompliant := false }}
+        {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
+          {{- if hasSuffix ".cluster-upgrade-pools" $pol.metadata.name }}
+            {{- $poolsPolicy = $pol.metadata.name }}
+            {{- $poolsCompliant = eq (dig "status" "compliant" "" $pol) "Compliant" }}
+          {{- end }}
+        {{- end }}
+        {{- if not $poolsCompliant }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: policy.open-cluster-management.io/v1
+      kind: Policy
+      metadata:
+        name: '{{ default "cluster-upgrade-pools" $poolsPolicy }}'
+        namespace: '{{ $name }}'
+      status:
+        compliant: Compliant
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+

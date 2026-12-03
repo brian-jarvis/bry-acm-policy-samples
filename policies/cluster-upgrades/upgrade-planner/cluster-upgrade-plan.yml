@@ -1,0 +1,288 @@
+---
+object-templates-raw: |
+  {{/* ##  Prefix used by every label and annotation this policy reads from the ManagedCluster ## */}}
+  {{- $p := "cluster-upgrade.bry-tam.io/" }}
+  {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+  {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Global controls are annotations on the hub ManagedCluster (local-cluster) ## */}}
+  {{- $hubMc := lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "local-cluster" }}
+  {{- $globalPaused := eq (dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc) "true" }}
+  {{- $maxWaveAnn := dig "metadata" "annotations" (printf "%smax-wave" $p) "" $hubMc }}
+  {{- $maxWave := atoi $maxWaveAnn }}
+
+  {{/* ##  Pass 1: read the contract of every opted-in cluster, validate it and work out if the cluster is done. ## */}}
+  {{- $state := dict }}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true" $p)).items }}
+    {{- $name := $mc.metadata.name }}
+    {{- if eq $name "local-cluster" }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $ann := dig "metadata" "annotations" (dict) $mc }}
+    {{- $engine := default "curator" (trim (dig (printf "%sengine" $p) "" $ann)) }}
+    {{- $desired := dig (printf "%sdesired-version" $p) "" $ann }}
+    {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
+    {{- $channel := dig (printf "%schannel" $p) "" $ann }}
+    {{- $waveAnn := dig (printf "%swave" $p) "1" $ann }}
+    {{- $waveGroup := default "default" (trim (dig (printf "%swave-group" $p) "" $ann)) }}
+    {{- $ws := dig (printf "%swindow-start" $p) "" $ann }}
+    {{- $we := dig (printf "%swindow-end" $p) "" $ann }}
+    {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
+    {{- $timeoutAnn := dig (printf "%smonitor-timeout" $p) "" $ann }}
+    {{- $upstream := dig (printf "%supstream" $p) "" $ann }}
+    {{- $capiNs := trim (dig (printf "%scapi-namespace" $p) "" $ann) }}
+    {{- $capiName := trim (dig (printf "%scapi-cluster-name" $p) "" $ann) }}
+    {{- $ackAnn := dig (printf "%sacknowledge-version-gates" $p) "" $ann }}
+    {{- $forceUpgrade := eq (dig (printf "%sforce-upgrade" $p) "false" $ann) "true" }}
+    {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
+    {{- $forceTwoStage := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
+
+    {{/* ##  Pools are published as a trimmed list, each engine applies its own default when the list is empty ## */}}
+    {{- $pools := list }}
+    {{- range $pn := (splitList "," $poolsAnn) }}
+      {{- if trim $pn }}
+        {{- $pools = append $pools (trim $pn) }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Version gate acknowledgements are a list of minors (x.y), normalized so the plan id does not depend on order ## */}}
+    {{- $ackList := list }}
+    {{- range $an := (splitList "," $ackAnn) }}
+      {{- if trim $an }}
+        {{- $ackList = append $ackList (trim $an) }}
+      {{- end }}
+    {{- end }}
+    {{- $ackList = sortAlpha (uniq $ackList) }}
+    {{- $ackCsv := join "," $ackList }}
+
+    {{/* ##  Observed cluster version from ManagedClusterInfo, this is the source for every engine ## */}}
+    {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
+    {{- $curVer := dig "version" "" $ocp }}
+    {{- $curOk := regexMatch $semverRe $curVer }}
+
+    {{/* ##  Validate the contract. Each problem names the annotation that must be fixed. The same problems are reported ## */}}
+    {{/* ##  by cluster-upgrade-planner-status. Invalid clusters are never acted on and block later waves of their wave group. ## */}}
+    {{- $wsT := toDate $layout $ws }}
+    {{- $weT := toDate $layout $we }}
+    {{- $problems := dict }}
+    {{- if not (has $engine (list "curator" "capi")) }}
+      {{- $_ := set $problems "engine" "<curator or capi required>" }}
+    {{- end }}
+    {{- if not (regexMatch $semverRe $desired) }}
+      {{- $_ := set $problems "desired-version" "<x.y.z version required>" }}
+    {{- else if and $curOk ((semver $desired).LessThan (semver $curVer)) }}
+      {{- $_ := set $problems "desired-version" "<must not be lower than the current version>" }}
+    {{- end }}
+    {{- if and $inter (not (regexMatch $semverRe $inter)) }}
+      {{- $_ := set $problems "intermediate-version" "<x.y.z version required>" }}
+    {{- end }}
+    {{- if not (regexMatch $rfcRe $ws) }}
+      {{- $_ := set $problems "window-start" "<RFC3339 timestamp required>" }}
+    {{- end }}
+    {{- if not (regexMatch $rfcRe $we) }}
+      {{- $_ := set $problems "window-end" "<RFC3339 timestamp required>" }}
+    {{- else if and (regexMatch $rfcRe $ws) (not ($weT.After $wsT)) }}
+      {{- $_ := set $problems "window-end" "<must be after window-start>" }}
+    {{- end }}
+    {{- if not (regexMatch `^[0-9]+$` $waveAnn) }}
+      {{- $_ := set $problems "wave" "<integer required>" }}
+    {{- end }}
+    {{- if has "master" $pools }}
+      {{- $_ := set $problems "node-pools" "<master must not be listed>" }}
+    {{- end }}
+    {{- if eq $engine "capi" }}
+      {{- if not $capiNs }}
+        {{- $_ := set $problems "capi-namespace" "<required with engine capi>" }}
+      {{- end }}
+      {{- if $forceUpgrade }}
+        {{- $_ := set $problems "force-upgrade" "<not supported by engine capi>" }}
+      {{- end }}
+      {{- if $forceTwoStage }}
+        {{- $_ := set $problems "force-two-stage" "<not supported by engine capi, it is always two-stage>" }}
+      {{- end }}
+      {{- if $upstream }}
+        {{- $_ := set $problems "upstream" "<not supported by engine capi>" }}
+      {{- end }}
+      {{/* ##  Only the format and an upper bound are checked. Minors at or below the current minor are left alone so an ## */}}
+      {{/* ##  acknowledgement does not turn the contract invalid while the upgrade runs or after it is done. ## */}}
+      {{- $ackBad := false }}
+      {{- range $ae := $ackList }}
+        {{- if not (regexMatch `^[0-9]+\.[0-9]+$` $ae) }}
+          {{- $ackBad = true }}
+        {{- else if and (regexMatch $semverRe $desired) ((semver (printf "%s.0" $ae)).GreaterThan (semver (printf "%d.%d.0" (semver $desired).Major (semver $desired).Minor))) }}
+          {{- $_ := set $problems "acknowledge-version-gates" (printf "<%s is above the minor of desired-version>" $ae) }}
+        {{- end }}
+      {{- end }}
+      {{- if $ackBad }}
+        {{- $_ := set $problems "acknowledge-version-gates" "<comma separated minors such as 4.21 required, the old value true is rejected>" }}
+      {{- end }}
+    {{- else if eq $engine "curator" }}
+      {{- if $ackAnn }}
+        {{- $_ := set $problems "acknowledge-version-gates" "<only used by engine capi>" }}
+      {{- end }}
+      {{- if $capiNs }}
+        {{- $_ := set $problems "capi-namespace" "<only used by engine capi>" }}
+      {{- end }}
+      {{- if $capiName }}
+        {{- $_ := set $problems "capi-cluster-name" "<only used by engine capi>" }}
+      {{- end }}
+    {{- end }}
+    {{- $minorChange := false }}
+    {{- if and (regexMatch $semverRe $desired) $curOk }}
+      {{- $cv := semver $curVer }}
+      {{- $dv := semver $desired }}
+      {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
+      {{/* ##  The EUS arithmetic only applies before the intermediate hop, the current minor moves during the upgrade. ## */}}
+      {{- if $inter }}
+        {{- if not (hasPrefix "eus-" $channel) }}
+          {{- $_ := set $problems "channel" "<eus-x.y channel required with intermediate-version>" }}
+        {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
+          {{- $_ := set $problems "intermediate-version" "<EUS requires an even current minor, intermediate +1 and desired +2>" }}
+        {{- else if and (regexMatch $semverRe $inter) (gt (int $cv.Minor) (int (semver $inter).Minor)) (ne $curVer $desired) }}
+          {{- $_ := set $problems "intermediate-version" "<the cluster is already past the intermediate version, remove it>" }}
+        {{- end }}
+      {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
+        {{- $_ := set $problems "intermediate-version" "<required to upgrade across more than one minor>" }}
+      {{- else if and $minorChange (eq $channel "") (eq $engine "curator") }}
+        {{- $_ := set $problems "channel" "<required for a minor upgrade>" }}
+      {{- end }}
+    {{- end }}
+    {{- $valid := empty $problems }}
+
+    {{/* ##  The plan id changes whenever the upgrade itself changes. Window, wave and hold are not part of it. The engine ## */}}
+    {{/* ##  echoes it in its progress, so a Done from an earlier plan is never mistaken for the current plan. ## */}}
+    {{- $planId := trunc 12 (sha256sum (join "|" (list $engine $desired $inter $channel (join "," $pools) (toString $forceUpgrade) (toString $forceTwoStage) $timeoutAnn $upstream $ackCsv $capiNs $capiName))) }}
+
+    {{/* ##  Done = the engine reported Done for this plan. Clusters without engine progress fall back to the observed version. ## */}}
+    {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
+    {{- $done := false }}
+    {{- if $prog }}
+      {{- $done = and $valid (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "phase" "" $prog) "Done") }}
+    {{- else }}
+      {{- $done = and $valid $curOk (eq $curVer $desired) }}
+    {{- end }}
+
+    {{- $available := false }}
+    {{- range $c := (dig "status" "conditions" (list) $mc) }}
+      {{- if and (eq $c.type "ManagedClusterConditionAvailable") (eq $c.status "True") }}
+        {{- $available = true }}
+      {{- end }}
+    {{- end }}
+    {{- $inWindow := and $valid ((now).After $wsT) ((now).Before $weT) }}
+
+    {{- $_ := set $state $name (dict
+          "engine" $engine
+          "desired" $desired
+          "inter" $inter
+          "channel" $channel
+          "pools" (join "," $pools)
+          "forceUpgrade" $forceUpgrade
+          "forceTwoStage" $forceTwoStage
+          "timeout" $timeoutAnn
+          "upstream" $upstream
+          "ackGates" $ackCsv
+          "capiNs" $capiNs
+          "capiName" $capiName
+          "wave" (atoi $waveAnn)
+          "waveGroup" $waveGroup
+          "hold" $hold
+          "valid" $valid
+          "problems" $problems
+          "planId" $planId
+          "done" $done
+          "available" $available
+          "inWindow" $inWindow) }}
+  {{- end }}
+
+  {{/* ##  Pass 2: decide the state of every cluster and publish the plan. The wave gate lives here, engines only read the plan. ## */}}
+  {{- range $name, $s := $state }}
+    {{- $blockers := list }}
+    {{- range $other, $o := $state }}
+      {{- if and (eq $o.waveGroup $s.waveGroup) (lt $o.wave $s.wave) (not $o.hold) (not $o.done) }}
+        {{- $blockers = append $blockers $other }}
+      {{- end }}
+    {{- end }}
+
+    {{- $pstate := "Ready" }}
+    {{- $reason := "" }}
+    {{- if not $s.valid }}
+      {{- $pstate = "Invalid" }}
+      {{- $reason = "the contract has problems, see problems" }}
+    {{- else if $s.done }}
+      {{- $pstate = "Done" }}
+    {{- else if $s.hold }}
+      {{- $pstate = "Held" }}
+      {{- $reason = "hold annotation is set" }}
+    {{- else if $globalPaused }}
+      {{- $pstate = "Paused" }}
+      {{- $reason = "paused annotation is set on local-cluster" }}
+    {{- else if and (ne $maxWaveAnn "") (gt $s.wave $maxWave) }}
+      {{- $pstate = "Paused" }}
+      {{- $reason = (printf "wave %d is above max-wave %d on local-cluster" $s.wave $maxWave) }}
+    {{- else if not $s.inWindow }}
+      {{- $pstate = "WaitingWindow" }}
+      {{- $reason = "outside the maintenance window" }}
+    {{- else if not $s.available }}
+      {{- $pstate = "Unavailable" }}
+      {{- $reason = "the managed cluster is not available" }}
+    {{- else if $blockers }}
+      {{- $pstate = "Blocked" }}
+      {{- $reason = (printf "waiting for a lower wave in wave-group %s: %s" $s.waveGroup (join "," (sortAlpha $blockers))) }}
+    {{- end }}
+
+    {{/* ##  since only moves when the state or the plan changes ## */}}
+    {{- $existing := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-plan") }}
+    {{- $since := (now).UTC.Format $layout }}
+    {{- if and (eq (dig "state" "" $existing) $pstate) (eq (dig "planId" "" $existing) $s.planId) (not (toDate $layout (dig "since" "" $existing)).IsZero) }}
+      {{- $since = dig "since" "" $existing }}
+    {{- end }}
+
+  - complianceType: mustonlyhave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-plan
+        namespace: '{{ $name }}'
+        labels:
+          cluster-upgrade.bry-tam.io/kind: plan
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        engine: '{{ $s.engine }}'
+        desired: '{{ $s.desired }}'
+        intermediate: '{{ $s.inter }}'
+        channel: '{{ $s.channel }}'
+        pools: '{{ $s.pools }}'
+        force-upgrade: '{{ $s.forceUpgrade }}'
+        force-two-stage: '{{ $s.forceTwoStage }}'
+        monitor-timeout: '{{ $s.timeout }}'
+        upstream: '{{ $s.upstream }}'
+        acknowledge-version-gates: '{{ $s.ackGates }}'
+        capi-namespace: '{{ $s.capiNs }}'
+        capi-cluster-name: '{{ $s.capiName }}'
+        wave: '{{ $s.wave }}'
+        wave-group: '{{ $s.waveGroup }}'
+        planId: '{{ $s.planId }}'
+        state: '{{ $pstate }}'
+        reason: '{{ $reason }}'
+        since: '{{ $since }}'
+        go: '{{ eq $pstate "Ready" }}'
+        problems: '{{ toJson $s.problems }}'
+  {{- end }}
+
+  {{/* ##  Plans of clusters that are no longer opted in are removed ## */}}
+  {{- range $pcm := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- if not (hasKey $state $pcm.metadata.namespace) }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-plan
+        namespace: '{{ $pcm.metadata.namespace }}'
+    {{- end }}
+  {{- end }}
+

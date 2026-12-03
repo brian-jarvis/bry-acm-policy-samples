@@ -19,7 +19,7 @@ Notes:
     non-compliance rather than triggering any remediation
   - Upgrades in progress are handled specially: while the ClusterVersion reports `Progressing=True`
     or its newest `status.history` entry is `Partial`, non-master MCPs and their nodes are allowed to
-    be paused or lag behind, so control plane only upgrades (see the `cluster-upgrade` policy) do not
+    be paused or lag behind, so control plane only upgrades (see the `cluster-upgrades` policies) do not
     report as non-compliant. Once the upgrade has completed a paused or unfinished pool is reported
     as non-compliant
   - EUS (Extended Update Support) channels are also handled specially: MCPs and nodes are allowed to

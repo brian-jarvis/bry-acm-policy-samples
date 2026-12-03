@@ -1,0 +1,223 @@
+---
+object-templates-raw: |
+  {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  The ROSA API types only exist once the CAPI and CAPA components are enabled, do not look them up otherwise ## */}}
+  {{- $capiReady := and (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "rosacontrolplanes.controlplane.cluster.x-k8s.io") (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "rosamachinepools.infrastructure.cluster.x-k8s.io") }}
+
+  {{/* ##  The cluster-upgrade-planner policy validates the contract and publishes one plan ConfigMap per cluster in the cluster ## */}}
+  {{/* ##  namespace. This policy only acts on plans for the capi engine, and only advances them while the plan says go. ## */}}
+  {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- $d := dig "data" (dict) $plan }}
+    {{- if or (ne (dig "engine" "" $d) "capi") (eq (dig "state" "" $d) "Invalid") }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $name := $plan.metadata.namespace }}
+    {{- $planId := dig "planId" "" $d }}
+    {{- $desired := dig "desired" "" $d }}
+    {{- $inter := dig "intermediate" "" $d }}
+    {{- $channel := dig "channel" "" $d }}
+    {{- $poolsAnn := dig "pools" "" $d }}
+    {{- $ackMinors := splitList "," (dig "acknowledge-version-gates" "" $d) }}
+    {{- $capiNs := dig "capi-namespace" "" $d }}
+    {{- $capiName := dig "capi-cluster-name" "" $d | default $name }}
+    {{- $planGo := eq (dig "go" "false" $d) "true" }}
+
+    {{/* ##  ManagedCluster name -> CAPI Cluster -> ROSAControlPlane ## */}}
+    {{- $cluster := dict }}
+    {{- $cp := dict }}
+    {{- $cpName := "" }}
+    {{- if $capiReady }}
+      {{- $cluster = lookup "cluster.x-k8s.io/v1beta1" "Cluster" $capiNs $capiName }}
+      {{- $cpName = dig "spec" "controlPlaneRef" "name" "" $cluster }}
+      {{- if and $cpName (eq (dig "spec" "controlPlaneRef" "kind" "" $cluster) "ROSAControlPlane") }}
+        {{- $cp = lookup "controlplane.cluster.x-k8s.io/v1beta2" "ROSAControlPlane" $capiNs $cpName }}
+      {{- end }}
+    {{- end }}
+    {{- $mapped := not (empty $cp) }}
+
+    {{- $cpVer := dig "status" "version" "" $cp }}
+    {{- $cpSpecVer := dig "spec" "version" "" $cp }}
+    {{- $cpSpecChannel := dig "spec" "channel" "" $cp }}
+    {{- $cpReady := dig "status" "ready" false $cp }}
+    {{- $cpFailureMsg := dig "status" "failureMessage" "" $cp }}
+    {{- $cpUpgrading := false }}
+    {{- $cpUpFailed := false }}
+    {{- range $c := (dig "status" "conditions" (list) $cp) }}
+      {{- if eq $c.type "ROSAControlPlaneUpgrading" }}
+        {{- if eq $c.status "True" }}
+          {{- $cpUpgrading = true }}
+        {{- else if eq (dig "reason" "" $c) "failed" }}
+          {{- $cpUpFailed = true }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- $verOk := regexMatch $semverRe $cpVer }}
+
+    {{/* ##  Hop 1 of an EUS upgrade goes to the intermediate version, everything else goes straight to the desired version ## */}}
+    {{- $target := $desired }}
+    {{- if and $inter $verOk (regexMatch $semverRe $inter) }}
+      {{- if (semver $cpVer).LessThan (semver $inter) }}
+        {{- $target = $inter }}
+      {{- end }}
+    {{- end }}
+    {{- $cpDone := and $mapped $verOk (eq $cpVer $desired) (not $cpUpgrading) }}
+    {{- $chanReady := or (eq $channel "") (eq $cpSpecChannel $channel) }}
+    {{/* ##  The target must be offered by OCM before it is requested, unless it is already requested or reached ## */}}
+    {{- $offered := or (eq $cpSpecVer $target) (eq $cpVer $target) (has $target (dig "status" "availableUpgrades" (list) $cp)) }}
+    {{/* ##  Only one control plane upgrade can be scheduled at a time, a new version can only be requested while none is running ## */}}
+    {{- $cpFree := or (not $cpUpgrading) (eq $cpSpecVer $target) }}
+    {{/* ##  The version gate is only acknowledged for a minor change whose target minor is listed in the annotation, and only until ## */}}
+    {{/* ##  the hop is reached because the provider resets it afterwards. A minor that is not listed is never acknowledged. ## */}}
+    {{- $ack := and $verOk (regexMatch $semverRe $target) (ne (semver $cpVer).Minor (semver $target).Minor) (ne $cpVer $target) (has (printf "%d.%d" (semver $target).Major (semver $target).Minor) $ackMinors) }}
+
+    {{/* ##  Node pools, ROSAMachinePools of the CAPI cluster unless the pools annotation lists them ## */}}
+    {{- $pools := list }}
+    {{- if $poolsAnn }}
+      {{- range $pn := (splitList "," $poolsAnn) }}
+        {{- if trim $pn }}
+          {{- $pools = append $pools (trim $pn) }}
+        {{- end }}
+      {{- end }}
+    {{- else if $capiReady }}
+      {{- range $mp := (lookup "infrastructure.cluster.x-k8s.io/v1beta2" "ROSAMachinePool" $capiNs "" (printf "cluster.x-k8s.io/cluster-name=%s" $capiName)).items }}
+        {{- $pools = append $pools $mp.metadata.name }}
+      {{- end }}
+    {{- end }}
+    {{- $poolsFound := list }}
+    {{- $poolsMissing := list }}
+    {{- $poolsBehind := false }}
+    {{- $poolsUpgrading := false }}
+    {{- if $mapped }}
+      {{- range $pn := $pools }}
+        {{- $mp := lookup "infrastructure.cluster.x-k8s.io/v1beta2" "ROSAMachinePool" $capiNs $pn }}
+        {{- if $mp }}
+          {{- $poolsFound = append $poolsFound $pn }}
+          {{- if ne (dig "spec" "version" "" $mp) $desired }}
+            {{- $poolsBehind = true }}
+          {{- end }}
+          {{- range $c := (dig "status" "conditions" (list) $mp) }}
+            {{- if and (eq $c.type "RosaMachinePoolUpgrading") (eq $c.status "True") }}
+              {{- $poolsUpgrading = true }}
+            {{- end }}
+          {{- end }}
+        {{- else }}
+          {{- $poolsMissing = append $poolsMissing $pn }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
+    {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
+    {{- $progPlan := eq (dig "observedPlan" "" $prog) $planId }}
+    {{- $progPhase := dig "phase" "" $prog }}
+    {{- $progStage := dig "stage" "" $prog }}
+    {{- $progAge := 0 }}
+    {{- if and $progPlan (not (toDate $layout (dig "since" "" $prog)).IsZero) }}
+      {{- $progAge = int (((now).Sub (toDate $layout (dig "since" "" $prog))).Seconds) }}
+    {{- end }}
+
+    {{/* ##  The pool upgrading condition is set on every reconcile and can still read False right after spec.version changed, ## */}}
+    {{/* ##  so the pools stage has to be at least three minutes old before no running upgrade counts as finished. ## */}}
+    {{- $poolsSettled := or (and $progPlan (eq $progPhase "Done")) (and $progPlan (eq $progStage "Pools") (ge $progAge 180)) }}
+    {{- $poolsDone := and $cpDone (not $poolsBehind) (not $poolsUpgrading) (empty $poolsMissing) $poolsSettled }}
+    {{- $done := or $poolsDone (and $cpDone (empty $pools) $mapped) }}
+
+    {{/* ##  Stage and phase ## */}}
+    {{- $stage := "" }}
+    {{- $phase := "Idle" }}
+    {{- $message := "" }}
+    {{- if not $mapped }}
+      {{- $phase = "Failed" }}
+      {{- $message = printf "no ROSAControlPlane found through Cluster %s/%s, check the capi-namespace and capi-cluster-name annotations and that the CAPI and CAPA CRDs are installed" $capiNs $capiName }}
+    {{- else if $cpFailureMsg }}
+      {{- $phase = "Failed" }}
+      {{- $message = printf "ROSAControlPlane %s/%s reports failure: %s" $capiNs $cpName $cpFailureMsg }}
+    {{- else if and $cpUpFailed (ne $cpSpecVer $cpVer) }}
+      {{- $phase = "Failed" }}
+      {{- $message = printf "ROSAControlPlane %s/%s failed to schedule the upgrade to %s, see its ROSAControlPlaneUpgrading condition" $capiNs $cpName $cpSpecVer }}
+    {{- else if and $cpDone (not (empty $poolsMissing)) }}
+      {{- $phase = "Failed" }}
+      {{- $message = printf "ROSAMachinePools not found in %s: %s" $capiNs (join ", " $poolsMissing) }}
+    {{- else if $done }}
+      {{- $phase = "Done" }}
+      {{- if empty $pools }}
+        {{- $message = "no ROSAMachinePools found, machine pools that are not managed through CAPA are not upgraded by this policy" }}
+      {{- end }}
+    {{- else }}
+      {{- if not $chanReady }}
+        {{- $stage = "Channel" }}
+      {{- else if not $cpDone }}
+        {{- $stage = "ControlPlane" }}
+      {{- else }}
+        {{- $stage = "Pools" }}
+      {{- end }}
+      {{- $phase = "InProgress" }}
+    {{- end }}
+    {{- $progSince := (now).UTC.Format $layout }}
+    {{- if and $progPlan (eq $progPhase $phase) (eq $progStage $stage) (not (toDate $layout (dig "since" "" $prog)).IsZero) }}
+      {{- $progSince = dig "since" "" $prog }}
+    {{- end }}
+
+  - complianceType: mustonlyhave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $name }}'
+        labels:
+          cluster-upgrade.bry-tam.io/kind: progress
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        engine: capi
+        observedPlan: '{{ $planId }}'
+        phase: '{{ $phase }}'
+        stage: '{{ $stage }}'
+        failed: '{{ eq $phase "Failed" }}'
+        message: '{{ $message }}'
+        since: '{{ $progSince }}'
+
+    {{- if and $planGo $mapped (eq $phase "InProgress") }}
+      {{- if eq $stage "Channel" }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: ROSAControlPlane
+      metadata:
+        name: '{{ $cpName }}'
+        namespace: '{{ $capiNs }}'
+      spec:
+        channel: '{{ $channel }}'
+      {{- else if and (eq $stage "ControlPlane") $offered $cpFree $cpReady }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: ROSAControlPlane
+      metadata:
+        name: '{{ $cpName }}'
+        namespace: '{{ $capiNs }}'
+      spec:
+        version: '{{ $target }}'
+        {{- if $ack }}
+        versionGate: Acknowledge
+        {{- end }}
+      {{- else if eq $stage "Pools" }}
+        {{- range $pn := $poolsFound }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+      kind: ROSAMachinePool
+      metadata:
+        name: '{{ $pn }}'
+        namespace: '{{ $capiNs }}'
+      spec:
+        version: '{{ $desired }}'
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
