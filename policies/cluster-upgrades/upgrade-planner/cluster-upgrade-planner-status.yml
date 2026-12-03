@@ -1,0 +1,119 @@
+---
+object-templates-raw: |
+  {{/* ##  Prefix used by every label and annotation this policy reads from the ManagedCluster ## */}}
+  {{- $p := "cluster-upgrade.bry-tam.io/" }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Every finding below is a musthave for the healthy state, so an unhealthy cluster is reported as NonCompliant ## */}}
+  {{/* ##  against the object (and annotation) that needs attention. ## */}}
+
+  {{/* ##  Unknown keys. A mistyped key under the prefix is silently ignored by the planner, so every ManagedCluster ## */}}
+  {{/* ##  is checked, opted in or not. The hub only takes the global controls, every other cluster only the per-cluster keys. ## */}}
+  {{- $clusterKeys := list "acknowledge-version-gates" "capi-cluster-name" "capi-namespace" "channel" "desired-version" "engine" "force-two-stage" "force-upgrade" "hold" "intermediate-version" "monitor-timeout" "node-pools" "upstream" "wave" "wave-group" "window-end" "window-start" }}
+  {{- $hubKeys := list "max-wave" "paused" }}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "").items }}
+    {{- $mcName := $mc.metadata.name }}
+    {{- $validKeys := $clusterKeys }}
+    {{- if eq $mcName "local-cluster" }}
+      {{- $validKeys = $hubKeys }}
+    {{- end }}
+    {{- range $key, $v := (dig "metadata" "annotations" (dict) $mc) }}
+      {{- if hasPrefix $p $key }}
+        {{- $short := trimPrefix $p $key }}
+        {{- if eq $short "allow-not-recommended" }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $mcName }}'
+        annotations:
+          {{ $key }}: '<renamed to force-upgrade, the old key is ignored, remove it>'
+        {{- else if not (has $short $validKeys) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $mcName }}'
+        annotations:
+          {{ $key }}: '<unknown key, it is ignored, remove it or fix the spelling>'
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- range $key, $v := (dig "metadata" "labels" (dict) $mc) }}
+      {{- if and (hasPrefix $p $key) (ne $key (printf "%sautomated" $p)) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $mcName }}'
+        labels:
+          {{ $key }}: '<unknown label, only automated is used, remove it or fix the spelling>'
+      {{- end }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Plans published by cluster-upgrade-planner ## */}}
+  {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- $name := $plan.metadata.namespace }}
+    {{- $d := dig "data" (dict) $plan }}
+    {{- $state := dig "state" "" $d }}
+    {{- if eq $state "Held" }}
+      {{- continue }}
+    {{- end }}
+
+    {{/* ##  Contract problems, each names the annotation that must be fixed ## */}}
+    {{- range $key, $msg := (fromJson (dig "problems" "{}" $d)) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: '{{ $name }}'
+        annotations:
+          cluster-upgrade.bry-tam.io/{{ $key }}: '{{ $msg }}'
+    {{- end }}
+    {{- if eq $state "Invalid" }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
+    {{- $planId := dig "planId" "" $d }}
+
+    {{/* ##  The engine reported a failure for the current plan. The message key of the progress ConfigMap has the details. ## */}}
+    {{- if and (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "failed" "false" $prog) "true") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $name }}'
+      data:
+        failed: 'false'
+    {{- end }}
+
+    {{/* ##  The window has closed and the engine has not reported Done for the current plan ## */}}
+    {{- $weT := toDate $layout (dig (printf "%swindow-end" $p) "" (dig "metadata" "annotations" (dict) (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" $name))) }}
+    {{- if and (ne $state "Done") (not $weT.IsZero) ((now).After $weT) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $name }}'
+      data:
+        observedPlan: '{{ $planId }}'
+        phase: Done
+    {{- end }}
+  {{- end }}
+

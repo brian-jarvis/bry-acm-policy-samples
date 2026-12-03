@@ -1,0 +1,50 @@
+---
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: gen-policy-clusterupgradeplanner
+policyDefaults:
+  namespace: bry-tam-policies
+  remediationAction: enforce
+  consolidateManifests: false
+  categories:
+    - "CM Configuration Management"
+  controls:
+    - "CM-3 Configuration Change Control"
+  standards:
+    - "NIST SP 800-53"
+  policyLabels:
+    policy_gen.name: cluster-upgrade-planner
+  severity: medium
+  evaluationInterval:
+    compliant: 1m
+    noncompliant: 30s
+  policySets:
+    - cluster-upgrade-planner
+
+placementBindingDefaults:
+  name: "cluster-upgrade-planner-binding"
+
+policies:
+  - name: cluster-upgrade-planner
+    description: "Reads the upgrade contract from the annotations of opted-in managed clusters, validates it and publishes a plan ConfigMap per cluster in the cluster namespace on the hub. The plan holds the state of the cluster (Ready, Blocked, WaitingWindow, Invalid, Done, ...) and the wave gate, the upgrade engines only act on plans that are Ready."
+    manifests:
+      - path: cluster-upgrade-plan.yml
+        name: cluster-upgrade-planner-plan
+
+  - name: cluster-upgrade-planner-status
+    description: "Reports opted-in clusters with an invalid upgrade contract, unknown upgrade annotations or labels, a failed upgrade reported by an upgrade engine, or an upgrade that did not finish inside its maintenance window"
+    remediationAction: inform
+    categories:
+      - "CA Security Assessment and Authorization"
+    controls:
+      - "CA-7 Continuous Monitoring"
+    manifests:
+      - path: cluster-upgrade-planner-status.yml
+        name: cluster-upgrade-planner-status-eval
+
+policySets:
+  - name: cluster-upgrade-planner
+    placement:
+      placementName: "env-bound-hub-placement"
+
