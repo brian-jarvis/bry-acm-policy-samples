@@ -1,0 +1,36 @@
+---
+object-templates-raw: |
+  ## get the ClusterManager
+  {{- $cm :=  (lookup "operator.open-cluster-management.io/v1" "ClusterManager" "" "cluster-manager") }}
+
+  {{- $isCAPA := {{hub eq (default "disabled" (index $.ManagedClusterLabels "mce-capi")) "enabled" | toRawJson | toBool hub}} }}
+  {{- $feature_str := `
+    feature: %s
+    mode: Enabled
+  ` }}
+  {{- $ftrs := list }}
+  {{- $capa_features := list "ClusterImporter" "ManagedClusterAutoApproval" }}
+
+  {{- range $f := $cm.spec.registrationConfiguration.featureGates }}
+    {{- if not (has $f.feature $capa_features) }}
+      {{- $ftrs = append $ftrs $f }}
+    {{- end }}
+  {{- end }}
+
+  {{- if $isCAPA }}
+    {{- range $cf := $capa_features }}
+      {{- $ftrs = append $ftrs ((printf $feature_str $cf) | fromYaml) }}
+    {{- end }}
+  {{- end }}
+
+  {{- $_ := set $cm.spec.registrationConfiguration "featureGates" $ftrs }}
+  {{- $_ := set $cm.spec.registrationConfiguration "autoApproveUsers" (list "system:serviceaccount:multicluster-engine:agent-registration-bootstrap") }}
+
+  {{/* ##  create the secret using the thanos configuration template created above. ## */}}
+  - complianceType: mustonlyhave
+    objectDefinition:
+      apiVersion: operator.open-cluster-management.io/v1
+      kind: ClusterManager
+      metadata:
+        name: cluster-manager
+      spec: '{{ $cm.spec | toRawJson | toLiteral }}'

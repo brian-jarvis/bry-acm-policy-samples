@@ -21,6 +21,9 @@ policies:
       - path: multiclusterengine.yml
         name: capi-multiclusterengine
 
+      - path: clustermanager.yml
+        name: capi-clustermanager
+
 policySets:
   - name: acm-hypershift-clusterapi
     placement:
