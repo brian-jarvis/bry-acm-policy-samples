@@ -27,7 +27,7 @@ policies:
       - path: registration-capi-crb.yml
         name: capi-registration-crd
 
-  policySets:
+policySets:
   - name: acm-hypershift-clusterapi
     placement:
       placementName: "ft-acm-hub--active"
