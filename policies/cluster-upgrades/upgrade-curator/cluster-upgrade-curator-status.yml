@@ -5,6 +5,10 @@ object-templates-raw: |
   {{/* ##  Every finding below is a musthave for the healthy state, so an unhealthy cluster is reported as NonCompliant ## */}}
   {{/* ##  against the object that needs attention. Contract problems, failed curators and missed windows are reported ## */}}
   {{/* ##  for every engine by cluster-upgrade-planner-status. ## */}}
+  {{- $hostedClusters := list }}
+  {{- if (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "hostedclusters.hypershift.openshift.io") }}
+    {{- $hostedClusters = (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" "" "").items }}
+  {{- end }}
   {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
     {{- $d := dig "data" (dict) $plan }}
     {{- if or (ne (dig "engine" "" $d) "curator") (has (dig "state" "" $d) (list "Invalid" "Held")) }}
@@ -55,6 +59,45 @@ object-templates-raw: |
         namespace: '{{ $name }}'
       status:
         compliant: Compliant
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  The plan is ready to go but HyperShift refuses a minor or major release while the HostedCluster reports ## */}}
+    {{/* ##  ClusterVersionUpgradeable=False, the engine does not create the curator until the condition clears ## */}}
+    {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+    {{- $curVer := dig "version" "" $ocp }}
+    {{- if and (eq (dig "state" "" $d) "Ready") (regexMatch $semverRe $curVer) (regexMatch $semverRe $desired) }}
+      {{- if or (ne (semver $curVer).Major (semver $desired).Major) (ne (semver $curVer).Minor (semver $desired).Minor) }}
+        {{- range $hc := $hostedClusters }}
+          {{- if eq $hc.metadata.name $name }}
+            {{- $upgradeable := "" }}
+            {{- range $c := (dig "status" "conditions" (list) $hc) }}
+              {{- if eq $c.type "ClusterVersionUpgradeable" }}
+                {{- $upgradeable = $c.status }}
+              {{- end }}
+            {{- end }}
+            {{- $hist := dig "status" "version" "history" (list) $hc }}
+            {{- $histState := "" }}
+            {{- if $hist }}
+              {{- $histState = dig "state" "" (first $hist) }}
+            {{- end }}
+            {{- $curatorJob := dig "spec" "curatorJob" "" (lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $hc.metadata.namespace $name) }}
+            {{- if and (eq $upgradeable "False") (ne $histState "Partial") (eq $curatorJob "") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: hypershift.openshift.io/v1beta1
+      kind: HostedCluster
+      metadata:
+        name: '{{ $hc.metadata.name }}'
+        namespace: '{{ $hc.metadata.namespace }}'
+      status:
+        conditions:
+          - type: ClusterVersionUpgradeable
+            status: 'True'
+            {{- end }}
+          {{- end }}
         {{- end }}
       {{- end }}
     {{- end }}
