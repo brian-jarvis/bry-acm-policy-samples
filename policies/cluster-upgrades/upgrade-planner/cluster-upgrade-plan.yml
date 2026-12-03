@@ -134,8 +134,16 @@ object-templates-raw: |
       {{- $cv := semver $curVer }}
       {{- $dv := semver $desired }}
       {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
+      {{/* ##  A major upgrade is only supported from the last minor of the current major to the first minor of the next major. ## */}}
+      {{/* ##  Intermediate versions and EUS are not supported across a major version. ## */}}
+      {{- $lastMinors := dict "4" "22" }}
+      {{- $sameMajor := eq $cv.Major $dv.Major }}
+      {{- if and $inter (or (not $sameMajor) (and (regexMatch $semverRe $inter) (ne (semver $inter).Major $cv.Major))) }}
+        {{- $_ := set $problems "intermediate-version" "<not supported when the upgrade crosses a major version>" }}
+      {{- else if and (not $sameMajor) (not (and (eq (int $dv.Major) (add (int $cv.Major) 1)) (eq (int $dv.Minor) 0) (eq (toString $cv.Minor) (get $lastMinors (toString $cv.Major))))) }}
+        {{- $_ := set $problems "desired-version" "<a major upgrade is only supported from the last minor of the current major to the first minor of the next major, such as 4.22 to 5.0>" }}
       {{/* ##  The EUS arithmetic only applies before the intermediate hop, the current minor moves during the upgrade. ## */}}
-      {{- if $inter }}
+      {{- else if $inter }}
         {{- if not (hasPrefix "eus-" $channel) }}
           {{- $_ := set $problems "channel" "<eus-x.y channel required with intermediate-version>" }}
         {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
