@@ -7,6 +7,8 @@ policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
   consolidateManifests: false
+  policyLabels:
+    policy_gen.name: cluster-maintenance
   policySets:
     - cluster-maintenance
 placementBindingDefaults:

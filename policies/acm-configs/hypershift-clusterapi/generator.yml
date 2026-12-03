@@ -1,0 +1,27 @@
+---
+apiVersion: policy.open-cluster-management.io/v1
+kind: PolicyGenerator
+metadata:
+  name: gen-policy-generator-cpai
+policyDefaults:
+  namespace: bry-tam-policies
+  remediationAction: enforce
+  policyLabels:
+    policy_gen.name: hypershift-clusterapi
+  policySets:
+    - acm-hypershift-clusterapi
+
+placementBindingDefaults:
+  name: "acm-acm-hypershift-clusterapi"
+
+policies:
+  - name: acm-hypershift-clusterapi
+    remediationAction: enforce
+    manifests:
+      - path: multiclusterengine.yml
+        name: capi-multiclusterengine
+
+policySets:
+  - name: acm-hypershift-clusterapi
+    placement:
+      placementName: "ft-acm-hub--active"

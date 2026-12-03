@@ -7,6 +7,8 @@ policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
   pruneObjectBehavior: DeleteIfCreated
+  policyLabels:
+    policy_gen.name: klusterlet-infra
   policySets:
     - acm-klusterlet-infra
 
