@@ -24,7 +24,10 @@ policies:
       - path: clustermanager.yml
         name: capi-clustermanager
 
-policySets:
+      - path: registration-capi-crb.yml
+        name: capi-registration-crd
+
+  policySets:
   - name: acm-hypershift-clusterapi
     placement:
       placementName: "ft-acm-hub--active"
