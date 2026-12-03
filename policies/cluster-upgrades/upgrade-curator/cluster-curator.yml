@@ -189,6 +189,24 @@ object-templates-raw: |
       {{- $timeout = atoi $timeoutAnn }}
     {{- end }}
 
+    {{/* ##  Hosted pre-flight: HyperShift refuses to move the HostedCluster to a new minor or major release while the hosted ClusterVersion ## */}}
+    {{/* ##  reports Upgradeable=False, for example cloud-credential in Manual mode without the upgradeable-to annotation. The curator patch is ## */}}
+    {{/* ##  accepted but never applied and the controller keeps relaunching the job, so the curator is not created until the condition clears. ## */}}
+    {{/* ##  A curator that is already running is left alone. Standalone clusters are checked on the cluster by cluster-upgrade-pools-status. ## */}}
+    {{- $hcUpgradeable := "" }}
+    {{- if $hosted }}
+      {{- range $c := (dig "status" "conditions" (list) (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" $ccNs $name)) }}
+        {{- if eq $c.type "ClusterVersionUpgradeable" }}
+          {{- $hcUpgradeable = $c.status }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- $hopMinorChange := false }}
+    {{- if and $curOk (regexMatch $semverRe $curatorDesired) }}
+      {{- $hopMinorChange = or (ne (semver $curVer).Major (semver $curatorDesired).Major) (ne (semver $curVer).Minor (semver $curatorDesired).Minor) }}
+    {{- end }}
+    {{- $blockedUpgradeable := and $hosted (eq $stage "ControlPlane") $hopMinorChange (eq $hcUpgradeable "False") (not (and $ours $ccRunning)) }}
+
     {{/* ##  Standalone publishes the stage and holds the curator back in the ControlPlane stage until the pools are confirmed paused. ## */}}
     {{/* ##  The NodePools stage becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
     {{- $publish := "" }}
@@ -218,7 +236,7 @@ object-templates-raw: |
     {{- else if and (not $hosted) $cpDone $cmCurrent (eq $cmStage "Channel") }}
       {{- $publish = "done" }}
     {{- end }}
-    {{- if not $gateOpen }}
+    {{- if or (not $gateOpen) $blockedUpgradeable }}
       {{- $emitCurator = false }}
     {{- end }}
     {{- $pubSince := (now).UTC.Format $layout }}
@@ -263,7 +281,7 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
-        message: '{{ ternary (printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name) "" (eq $phase "Failed") }}'
+        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ end }}'
         since: '{{ $progSince }}'
 
     {{- $go := and $planGo (not $terminating) }}
@@ -283,6 +301,7 @@ object-templates-raw: |
         desired: '{{ $desired }}'
         pools: '{{ join "," $pools }}'
         channel: '{{ $channel }}'
+        check-upgradeable: '{{ and (not $hosted) $minorChange (eq $inter "") (not $forceUpgrade) }}'
         since: '{{ $pubSince }}'
     {{- end }}
 

@@ -2,8 +2,11 @@
 object-templates-raw: |
   {{/* ##  The ControlPlane and NodePools stages require every listed pool to exist, the hold policy never creates one. ## */}}
   {{/* ##  The NodePools stage also requires the released pools to finish rolling out. ## */}}
+  {{/* ##  A minor or major upgrade that is not forced is refused by the CVO while ClusterVersion reports Upgradeable=False, for example ## */}}
+  {{/* ##  cloud-credential in Manual mode without the upgradeable-to annotation. The hub holds the curator back until this is Compliant. ## */}}
   {{- $stage := "{{hub dig "data" "stage" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
+  {{- $checkUpgradeable := "{{hub dig "data" "check-upgradeable" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
   {{- if or (eq $stage "ControlPlane") (eq $stage "NodePools") }}
     {{- range $pn := (splitList "," $pools) }}
@@ -39,6 +42,28 @@ object-templates-raw: |
           - type: Updating
             status: 'False'
       {{- end }}
+    {{- end }}
+  {{- end }}
+
+  {{- if and (eq $stage "ControlPlane") (eq $checkUpgradeable "true") }}
+    {{- $cvProgressing := false }}
+    {{- range $c := (dig "status" "conditions" (list) (lookup "config.openshift.io/v1" "ClusterVersion" "" "version")) }}
+      {{- if and (eq $c.type "Progressing") (eq $c.status "True") }}
+        {{- $cvProgressing = true }}
+      {{- end }}
+    {{- end }}
+    {{- if not $cvProgressing }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: config.openshift.io/v1
+      kind: ClusterVersion
+      metadata:
+        name: version
+      status:
+        conditions:
+          - type: Upgradeable
+            status: 'True'
     {{- end }}
   {{- end }}
 
