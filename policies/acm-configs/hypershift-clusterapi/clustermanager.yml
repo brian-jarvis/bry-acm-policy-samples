@@ -6,7 +6,7 @@ object-templates-raw: |
   {{- $isCAPA := {{hub eq (default "disabled" (index $.ManagedClusterLabels "mce-capi")) "enabled" | toRawJson | toBool hub}} }}
   {{- $feature_str := `
     feature: %s
-    mode: Enabled
+    mode: Enable
   ` }}
   {{- $ftrs := list }}
   {{- $capa_features := list "ClusterImporter" "ManagedClusterAutoApproval" }}
