@@ -64,7 +64,14 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
     {{- $cpDone := and $mapped $verOk (eq $cpVer $desired) (not $cpUpgrading) }}
-    {{- $chanReady := or (eq $channel "") (eq $cpSpecChannel $channel) }}
+    {{/* ##  The provider applies spec.channel to OCM but validates the requested version against spec.channelGroup, which is stable ## */}}
+    {{/* ##  from provisioning. A fast-4.19 channel needs channelGroup fast or the provider rejects every version only found in fast. ## */}}
+    {{- $wantGroup := "" }}
+    {{- if regexMatch `^(stable|eus|fast|candidate|nightly)-[0-9]+\.[0-9]+$` $channel }}
+      {{- $wantGroup = index (splitList "-" $channel) 0 }}
+    {{- end }}
+    {{- $cpSpecGroup := dig "spec" "channelGroup" "" $cp }}
+    {{- $chanReady := and (or (eq $channel "") (eq $cpSpecChannel $channel)) (or (eq $wantGroup "") (eq $cpSpecGroup $wantGroup)) }}
     {{/* ##  The target must be offered by OCM before it is requested, unless it is already requested or reached ## */}}
     {{- $offered := or (eq $cpSpecVer $target) (eq $cpVer $target) (has $target (dig "status" "availableUpgrades" (list) $cp)) }}
     {{/* ##  Only one control plane upgrade can be scheduled at a time, a new version can only be requested while none is running ## */}}
@@ -118,6 +125,23 @@ object-templates-raw: |
       {{- $progAge = int (((now).Sub (toDate $layout (dig "since" "" $prog))).Seconds) }}
     {{- end }}
 
+    {{/* ##  The version is requested but the provider neither runs nor failed the upgrade. Provider errors such as a rejected spec are only ## */}}
+    {{/* ##  logged by the capa-controller-manager, so a request that stays idle for 15 minutes is reported as failed. The first time the ## */}}
+    {{/* ##  idle request was seen is kept in the progress ConfigMap, and the phase recovers when the upgrade starts. ## */}}
+    {{- $waiting := and $mapped $cpReady $verOk (not $cpUpgrading) (not $cpUpFailed) (eq $cpSpecVer $target) (ne $cpVer $target) (ne $cpVer "") $chanReady }}
+    {{- $waitSince := "" }}
+    {{- if $waiting }}
+      {{- $waitSince = (now).UTC.Format $layout }}
+      {{- if and $progPlan (not (toDate $layout (dig "waitSince" "" $prog)).IsZero) (eq (dig "waitTarget" "" $prog) $target) }}
+        {{- $waitSince = dig "waitSince" "" $prog }}
+      {{- end }}
+    {{- end }}
+    {{- $waitAge := 0 }}
+    {{- if $waiting }}
+      {{- $waitAge = int (((now).Sub (toDate $layout $waitSince)).Seconds) }}
+    {{- end }}
+    {{- $stuck := and $waiting (ge $waitAge 900) }}
+
     {{/* ##  The pool upgrading condition is set on every reconcile and can still read False right after spec.version changed, ## */}}
     {{/* ##  so the pools stage has to be at least three minutes old before no running upgrade counts as finished. ## */}}
     {{- $poolsSettled := or (and $progPlan (eq $progPhase "Done")) (and $progPlan (eq $progStage "Pools") (ge $progAge 180)) }}
@@ -137,6 +161,10 @@ object-templates-raw: |
     {{- else if and $cpUpFailed (ne $cpSpecVer $cpVer) }}
       {{- $phase = "Failed" }}
       {{- $message = printf "ROSAControlPlane %s/%s failed to schedule the upgrade to %s, see its ROSAControlPlaneUpgrading condition" $capiNs $cpName $cpSpecVer }}
+    {{- else if $stuck }}
+      {{- $phase = "Failed" }}
+      {{- $stage = "ControlPlane" }}
+      {{- $message = printf "ROSAControlPlane %s/%s has spec.version %s but status.version %s and no upgrade has started for %d minutes, the provider rejected or ignored the request, check the capa-controller-manager logs in multicluster-engine" $capiNs $cpName $cpSpecVer $cpVer (div $waitAge 60) }}
     {{- else if and $cpDone (not (empty $poolsMissing)) }}
       {{- $phase = "Failed" }}
       {{- $message = printf "ROSAMachinePools not found in %s: %s" $capiNs (join ", " $poolsMissing) }}
@@ -178,6 +206,8 @@ object-templates-raw: |
         failed: '{{ eq $phase "Failed" }}'
         message: '{{ $message }}'
         since: '{{ $progSince }}'
+        waitSince: '{{ $waitSince }}'
+        waitTarget: '{{ ternary $target "" $waiting }}'
 
     {{- if and $planGo $mapped (eq $phase "InProgress") }}
       {{- if eq $stage "Channel" }}
@@ -191,6 +221,9 @@ object-templates-raw: |
         namespace: '{{ $capiNs }}'
       spec:
         channel: '{{ $channel }}'
+        {{- if $wantGroup }}
+        channelGroup: '{{ $wantGroup }}'
+        {{- end }}
       {{- else if and (eq $stage "ControlPlane") $offered $cpFree $cpReady }}
 
   - complianceType: musthave
