@@ -142,6 +142,23 @@ object-templates-raw: |
     {{- end }}
     {{- $stuck := and $waiting (ge $waitAge 900) }}
 
+    {{/* ##  The target is not offered by OCM, for example because the channel graph of OCM has no path to it. Nothing is requested then, so the ## */}}
+    {{/* ##  progress message names the available upgrades and a target that stays unavailable for 30 minutes is reported as failed. The first ## */}}
+    {{/* ##  time the target was seen unavailable is kept in the progress ConfigMap. ## */}}
+    {{- $notOffered := and $mapped $cpReady $verOk (not $cpUpgrading) (not $cpUpFailed) (not $cpDone) $chanReady (not $offered) }}
+    {{- $offerSince := "" }}
+    {{- if $notOffered }}
+      {{- $offerSince = (now).UTC.Format $layout }}
+      {{- if and $progPlan (not (toDate $layout (dig "offerSince" "" $prog)).IsZero) (eq (dig "offerTarget" "" $prog) $target) }}
+        {{- $offerSince = dig "offerSince" "" $prog }}
+      {{- end }}
+    {{- end }}
+    {{- $offerAge := 0 }}
+    {{- if $notOffered }}
+      {{- $offerAge = int (((now).Sub (toDate $layout $offerSince)).Seconds) }}
+    {{- end }}
+    {{- $offerMsg := printf "version %s is not offered by OCM for ROSAControlPlane %s/%s on channel %s, available upgrades: [%s], nothing is requested until it is offered, change desired-version or channel" $target $capiNs $cpName (default $cpSpecChannel $channel) (join ", " (dig "status" "availableUpgrades" (list) $cp)) }}
+
     {{/* ##  The pool upgrading condition is set on every reconcile and can still read False right after spec.version changed, ## */}}
     {{/* ##  so the pools stage has to be at least three minutes old before no running upgrade counts as finished. ## */}}
     {{- $poolsSettled := or (and $progPlan (eq $progPhase "Done")) (and $progPlan (eq $progStage "Pools") (ge $progAge 180)) }}
@@ -165,6 +182,10 @@ object-templates-raw: |
       {{- $phase = "Failed" }}
       {{- $stage = "ControlPlane" }}
       {{- $message = printf "ROSAControlPlane %s/%s has spec.version %s but status.version %s and no upgrade has started for %d minutes, the provider rejected or ignored the request, check the capa-controller-manager logs in multicluster-engine" $capiNs $cpName $cpSpecVer $cpVer (div $waitAge 60) }}
+    {{- else if and $notOffered (ge $offerAge 1800) }}
+      {{- $phase = "Failed" }}
+      {{- $stage = "ControlPlane" }}
+      {{- $message = $offerMsg }}
     {{- else if and $cpDone (not (empty $poolsMissing)) }}
       {{- $phase = "Failed" }}
       {{- $message = printf "ROSAMachinePools not found in %s: %s" $capiNs (join ", " $poolsMissing) }}
@@ -182,6 +203,9 @@ object-templates-raw: |
         {{- $stage = "Pools" }}
       {{- end }}
       {{- $phase = "InProgress" }}
+      {{- if $notOffered }}
+        {{- $message = $offerMsg }}
+      {{- end }}
     {{- end }}
     {{- $progSince := (now).UTC.Format $layout }}
     {{- if and $progPlan (eq $progPhase $phase) (eq $progStage $stage) (not (toDate $layout (dig "since" "" $prog)).IsZero) }}
@@ -208,6 +232,8 @@ object-templates-raw: |
         since: '{{ $progSince }}'
         waitSince: '{{ $waitSince }}'
         waitTarget: '{{ ternary $target "" $waiting }}'
+        offerSince: '{{ $offerSince }}'
+        offerTarget: '{{ ternary $target "" $notOffered }}'
 
     {{- if and $planGo $mapped (eq $phase "InProgress") }}
       {{- if eq $stage "Channel" }}
