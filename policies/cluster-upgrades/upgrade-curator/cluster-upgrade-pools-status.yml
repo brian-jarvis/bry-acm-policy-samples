@@ -4,6 +4,7 @@ object-templates-raw: |
   {{/* ##  The NodePools stage also requires the released pools to finish rolling out. ## */}}
   {{/* ##  A minor or major upgrade that is not forced is refused by the CVO while ClusterVersion reports Upgradeable=False, for example ## */}}
   {{/* ##  cloud-credential in Manual mode without the upgradeable-to annotation. The hub holds the curator back until this is Compliant. ## */}}
+  {{/* ##  The CVO only adds the Upgradeable condition while something blocks the upgrade, a missing condition means upgradeable. ## */}}
   {{- $stage := "{{hub dig "data" "stage" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $checkUpgradeable := "{{hub dig "data" "check-upgradeable" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
@@ -47,12 +48,16 @@ object-templates-raw: |
 
   {{- if and (eq $stage "ControlPlane") (eq $checkUpgradeable "true") }}
     {{- $cvProgressing := false }}
+    {{- $cvNotUpgradeable := false }}
     {{- range $c := (dig "status" "conditions" (list) (lookup "config.openshift.io/v1" "ClusterVersion" "" "version")) }}
       {{- if and (eq $c.type "Progressing") (eq $c.status "True") }}
         {{- $cvProgressing = true }}
       {{- end }}
+      {{- if and (eq $c.type "Upgradeable") (eq $c.status "False") }}
+        {{- $cvNotUpgradeable = true }}
+      {{- end }}
     {{- end }}
-    {{- if not $cvProgressing }}
+    {{- if and $cvNotUpgradeable (not $cvProgressing) }}
 
   - complianceType: musthave
     objectDefinition:

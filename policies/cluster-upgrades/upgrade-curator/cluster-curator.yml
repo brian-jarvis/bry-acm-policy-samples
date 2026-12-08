@@ -211,6 +211,7 @@ object-templates-raw: |
     {{/* ##  The NodePools stage becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
     {{- $publish := "" }}
     {{- $emitCurator := has $stage (list "single" "ControlPlane" "NodePools") }}
+    {{- $waitPools := false }}
     {{- if and (not $hosted) $twoStage (not $done) }}
       {{- $emitCurator = false }}
       {{- $ageSec := 0 }}
@@ -225,6 +226,7 @@ object-templates-raw: |
           {{- $publish = "Channel" }}
         {{- end }}
         {{- $emitCurator = and (ge $ageSec 60) $poolsCompliant }}
+        {{- $waitPools = and $gateOpen (ge $ageSec 60) (not $poolsCompliant) }}
       {{- else if eq $stage "NodePools" }}
         {{- $publish = "NodePools" }}
         {{- if and (ge $ageSec 60) $poolsCompliant }}
@@ -281,7 +283,7 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
-        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ end }}'
+        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ else if and $planGo $waitPools }}{{ printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}{{ end }}'
         since: '{{ $progSince }}'
 
     {{- $go := and $planGo (not $terminating) }}
