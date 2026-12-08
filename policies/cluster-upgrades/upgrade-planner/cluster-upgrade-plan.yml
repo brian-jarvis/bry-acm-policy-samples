@@ -6,19 +6,19 @@ object-templates-raw: |
   {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
   {{- $layout := "2006-01-02T15:04:05Z07:00" }}
 
-  {{/* ##  Global controls are annotations on the hub ManagedCluster (local-cluster) ## */}}
-  {{- $hubMc := lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "local-cluster" }}
+  {{/* ##  Global controls are annotations on the hub ManagedCluster, the one labelled local-cluster ## */}}
+  {{- $hubMc := dict }}
+  {{- range $h := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" "local-cluster=true").items }}
+    {{- $hubMc = $h }}
+  {{- end }}
   {{- $globalPaused := eq (dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc) "true" }}
   {{- $maxWaveAnn := dig "metadata" "annotations" (printf "%smax-wave" $p) "" $hubMc }}
   {{- $maxWave := atoi $maxWaveAnn }}
 
   {{/* ##  Pass 1: read the contract of every opted-in cluster, validate it and work out if the cluster is done. ## */}}
   {{- $state := dict }}
-  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true" $p)).items }}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true,local-cluster!=true" $p)).items }}
     {{- $name := $mc.metadata.name }}
-    {{- if eq $name "local-cluster" }}
-      {{- continue }}
-    {{- end }}
 
     {{- $ann := dig "metadata" "annotations" (dict) $mc }}
     {{- $engine := default "curator" (trim (dig (printf "%sengine" $p) "" $ann)) }}
@@ -225,10 +225,10 @@ object-templates-raw: |
       {{- $reason = "hold annotation is set" }}
     {{- else if $globalPaused }}
       {{- $pstate = "Paused" }}
-      {{- $reason = "paused annotation is set on local-cluster" }}
+      {{- $reason = "paused annotation is set on the hub ManagedCluster" }}
     {{- else if and (ne $maxWaveAnn "") (gt $s.wave $maxWave) }}
       {{- $pstate = "Paused" }}
-      {{- $reason = (printf "wave %d is above max-wave %d on local-cluster" $s.wave $maxWave) }}
+      {{- $reason = (printf "wave %d is above max-wave %d on the hub ManagedCluster" $s.wave $maxWave) }}
     {{- else if not $s.inWindow }}
       {{- $pstate = "WaitingWindow" }}
       {{- $reason = "outside the maintenance window" }}

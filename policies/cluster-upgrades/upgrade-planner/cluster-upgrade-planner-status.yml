@@ -11,16 +11,14 @@ object-templates-raw: |
   {{/* ##  is checked, opted in or not. The hub only takes the global controls, every other cluster only the per-cluster keys. ## */}}
   {{- $clusterKeys := list "acknowledge-version-gates" "capi-cluster-name" "capi-namespace" "channel" "desired-version" "engine" "force-two-stage" "force-upgrade" "hold" "intermediate-version" "monitor-timeout" "node-pools" "upstream" "wave" "wave-group" "window-end" "window-start" }}
   {{- $hubKeys := list "max-wave" "paused" }}
-  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "").items }}
-    {{- $mcName := $mc.metadata.name }}
-    {{- $validKeys := $clusterKeys }}
-    {{- if eq $mcName "local-cluster" }}
-      {{- $validKeys = $hubKeys }}
-    {{- end }}
-    {{- range $key, $v := (dig "metadata" "annotations" (dict) $mc) }}
-      {{- if hasPrefix $p $key }}
-        {{- $short := trimPrefix $p $key }}
-        {{- if eq $short "allow-not-recommended" }}
+  {{- range $scope := (list (dict "sel" "local-cluster!=true" "keys" $clusterKeys) (dict "sel" "local-cluster=true" "keys" $hubKeys)) }}
+    {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" $scope.sel).items }}
+      {{- $mcName := $mc.metadata.name }}
+      {{- $validKeys := $scope.keys }}
+      {{- range $key, $v := (dig "metadata" "annotations" (dict) $mc) }}
+        {{- if hasPrefix $p $key }}
+          {{- $short := trimPrefix $p $key }}
+          {{- if eq $short "allow-not-recommended" }}
 
   - complianceType: musthave
     objectDefinition:
@@ -30,7 +28,7 @@ object-templates-raw: |
         name: '{{ $mcName }}'
         annotations:
           {{ $key }}: '<renamed to force-upgrade, the old key is ignored, remove it>'
-        {{- else if not (has $short $validKeys) }}
+          {{- else if not (has $short $validKeys) }}
 
   - complianceType: musthave
     objectDefinition:
@@ -40,11 +38,11 @@ object-templates-raw: |
         name: '{{ $mcName }}'
         annotations:
           {{ $key }}: '<unknown key, it is ignored, remove it or fix the spelling>'
+          {{- end }}
         {{- end }}
       {{- end }}
-    {{- end }}
-    {{- range $key, $v := (dig "metadata" "labels" (dict) $mc) }}
-      {{- if and (hasPrefix $p $key) (ne $key (printf "%sautomated" $p)) }}
+      {{- range $key, $v := (dig "metadata" "labels" (dict) $mc) }}
+        {{- if and (hasPrefix $p $key) (ne $key (printf "%sautomated" $p)) }}
 
   - complianceType: musthave
     objectDefinition:
@@ -54,6 +52,7 @@ object-templates-raw: |
         name: '{{ $mcName }}'
         labels:
           {{ $key }}: '<unknown label, only automated is used, remove it or fix the spelling>'
+        {{- end }}
       {{- end }}
     {{- end }}
   {{- end }}

@@ -57,7 +57,7 @@ All clusters in an eligible wave start in parallel. There is no concurrency cap,
 A cluster is eligible (`Ready`) when its contract is valid, it is `Available`, the maintenance window is open, it is not held, and all lower waves in its wave group are done. An invalid cluster blocks later waves of its wave group until it is fixed or held. A cluster whose `desired-version` already equals its current version counts as done, so a cluster that was left out of a later upgrade round does not hold back the others. The gate looks at the current state, it does not check that earlier waves moved to the same version.
 
 ### Global controls
-Set these annotations on the `local-cluster` ManagedCluster (prefix `cluster-upgrade.bry-tam.io/`):
+Set these annotations on the hub ManagedCluster, the one ACM labels `local-cluster` (its name does not matter, prefix `cluster-upgrade.bry-tam.io/`):
 
 | Annotation | Description |
 |---|---|
@@ -73,7 +73,7 @@ ACM Minimal Version: 2.12 (written and designed against ACM 5)
 Documentation: [Upgrading managed clusters with ClusterCurator](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/)
 
 Notes:
-  - `local-cluster` (the hub) is never upgraded by these policies.
+  - The hub, the ManagedCluster labelled `local-cluster`, is never upgraded by these policies. It is excluded with the label selector `local-cluster!=true` in the ManagedCluster lookup, not by name.
   - Use `remediationAction: inform` on an engine policy for a dry run. The compliance message shows which objects would be changed.
   - Upgrading from the earlier single `cluster-upgrade` policy: remove the old `cluster-upgrade` and `cluster-upgrade-status` policies, the `cluster-upgrade` PolicySet and the `cluster-upgrade-binding` PlacementBinding. The curator engine keeps the `cluster-upgrade-stage` ConfigMaps, so an upgrade that is in flight continues, the planner and engine then publish their ConfigMaps on the first evaluation.
   - Cluster health policies such as `cluster-version-status` and `cluster-operator-status` report `Progressing` during an upgrade and will be NonCompliant until it is done.
