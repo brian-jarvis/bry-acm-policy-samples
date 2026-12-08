@@ -19,7 +19,7 @@ spec:
               operator: In
               values:
                 - OpenShift
-            - key: name
+            - key: local-cluster
               operator: NotIn
               values:
-                - local-cluster
+                - "true"
