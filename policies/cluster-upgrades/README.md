@@ -34,23 +34,23 @@ Opt a cluster in with the label `cluster-upgrade.bry-tam.io/automated=true` on i
 
 | Annotation (prefix `cluster-upgrade.bry-tam.io/`) | Required | Description |
 |---|---|---|
-| `engine` | no | `curator` (default) or `rosa-hcp`. Selects the upgrade engine. |
-| `desired-version` | yes | Target version, for example `4.21.12`. A version lower than the current version is invalid. A major upgrade is only valid from the last minor of the current major to the first minor of the next major (currently 4.22 to 5.0). It is a normal two-stage minor upgrade and needs a `channel`. Other jumps across a major, such as 4.21 to 5.0 or 4.22 to 5.1, are invalid. |
-| `intermediate-version` | EUS only | Intermediate version for an EUS to EUS upgrade. Must be the current minor +1, and `desired-version` must be the intermediate minor +1. Requires the current minor to be even and an `eus-` channel. Also required when the target is more than one minor away. Not supported when the upgrade crosses a major version (there is no EUS upgrade into 5.0, and the 4.22 to 5.2 EUS path spans three releases, which ACM does not support yet). The EUS arithmetic is only checked before the intermediate hop, because the current minor changes during the upgrade. A leftover `intermediate-version` is invalid when the cluster is already on a higher minor than the intermediate version and has not reached `desired-version` (for example a z-stream after an EUS upgrade). Remove it. |
+| `acknowledge-version-gates` | no | `rosa-hcp` engine only. Comma separated minors whose version gate you acknowledge, for example `4.21` or `4.21,4.22` for an EUS path. The policy sets `versionGate: Acknowledge` on the `ROSAControlPlane` only for a hop whose target minor is listed, so an acknowledgement covers one upgrade and a leftover value does nothing for the next minor. `true` is rejected. A minor above the minor of `desired-version` or a malformed entry makes the contract invalid. Without it a minor upgrade waits until somebody acknowledges the gate. |
+| `capi-cluster-name` | no | Name of the CAPI `Cluster`. Defaults to the ManagedCluster name. |
+| `capi-namespace` | `rosa-hcp` engine | Namespace of the CAPI `Cluster` of this ManagedCluster. |
 | `channel` | minor and EUS (curator engine) | Update channel, for example `stable-4.21` or `eus-4.22`. Optional for z-stream. For the `rosa-hcp` engine the channel is optional and is set on the `ROSAControlPlane` before the version is requested. How the `curator` engine applies it is described in [`upgrade-curator`](./upgrade-curator/). |
+| `desired-version` | yes | Target version, for example `4.21.12`. A version lower than the current version is invalid. A major upgrade is only valid from the last minor of the current major to the first minor of the next major (currently 4.22 to 5.0). It is a normal two-stage minor upgrade and needs a `channel`. Other jumps across a major, such as 4.21 to 5.0 or 4.22 to 5.1, are invalid. |
+| `engine` | no | `curator` (default) or `rosa-hcp`. Selects the upgrade engine. |
+| `force-two-stage` | no | `"true"` uses the two-stage flow for a z-stream upgrade. `curator` engine only, the `rosa-hcp` engine is always two-stage. |
+| `force-upgrade` | no | `"true"` adds the `upgrade-allow-not-recommended-versions` annotation to the ClusterCurator, which only sets ClusterVersion `spec.desiredUpdate.force: true`. That skips the update graph checks and the not recommended update warnings, so it is off by default and should only be used when you accept that risk. `curator` engine only. |
+| `hold` | no | `"true"` skips the cluster. A held cluster does not block later waves of its wave group. |
+| `intermediate-version` | EUS only | Intermediate version for an EUS to EUS upgrade. Must be the current minor +1, and `desired-version` must be the intermediate minor +1. Requires the current minor to be even and an `eus-` channel. Also required when the target is more than one minor away. Not supported when the upgrade crosses a major version (there is no EUS upgrade into 5.0, and the 4.22 to 5.2 EUS path spans three releases, which ACM does not support yet). The EUS arithmetic is only checked before the intermediate hop, because the current minor changes during the upgrade. A leftover `intermediate-version` is invalid when the cluster is already on a higher minor than the intermediate version and has not reached `desired-version` (for example a z-stream after an EUS upgrade). Remove it. |
+| `monitor-timeout` | no | Minutes the curator waits for an upgrade stage. Default `120`, `240` for EUS. `curator` engine only. |
+| `node-pools` | no | Comma separated pool names for the two-stage flow. `curator` engine: MachineConfigPool names (standalone) or NodePool names (hosted). When the annotation is not set the default is every MachineConfigPool except `master` on a standalone cluster, including custom pools such as `infra`, and every NodePool of the HostedCluster on a hosted cluster. Set the annotation to hold only some pools. `rosa-hcp` engine: `ROSAMachinePool` names (default all ROSAMachinePools of the CAPI cluster). `master` is rejected. All listed pools are held and released, or upgraded, together. |
 | `upstream` | no | Update service URL, for a disconnected update service. `curator` engine only. |
 | `wave` | no | Non-negative integer, default `1`. Gaps are fine (`10`, `20`, `30`). A wave starts only when every lower wave in the same wave group is done. |
 | `wave-group` | no | Free text name, default `default`. Waves are only ordered against clusters in the same wave group, for example one group per environment or application team. Leading and trailing spaces are ignored. The engine does not matter, clusters of different engines can share a wave group. |
-| `window-start` | yes | RFC3339 time when the maintenance window opens, for example `2026-12-05T22:00:00+01:00`. |
 | `window-end` | yes | RFC3339 time when the window closes. Must be after `window-start`. |
-| `node-pools` | no | Comma separated pool names for the two-stage flow. `curator` engine: MachineConfigPool names (standalone) or NodePool names (hosted). When the annotation is not set the default is every MachineConfigPool except `master` on a standalone cluster, including custom pools such as `infra`, and every NodePool of the HostedCluster on a hosted cluster. Set the annotation to hold only some pools. `rosa-hcp` engine: `ROSAMachinePool` names (default all ROSAMachinePools of the CAPI cluster). `master` is rejected. All listed pools are held and released, or upgraded, together. |
-| `monitor-timeout` | no | Minutes the curator waits for an upgrade stage. Default `120`, `240` for EUS. `curator` engine only. |
-| `force-upgrade` | no | `"true"` adds the `upgrade-allow-not-recommended-versions` annotation to the ClusterCurator, which only sets ClusterVersion `spec.desiredUpdate.force: true`. That skips the update graph checks and the not recommended update warnings, so it is off by default and should only be used when you accept that risk. `curator` engine only. |
-| `hold` | no | `"true"` skips the cluster. A held cluster does not block later waves of its wave group. |
-| `force-two-stage` | no | `"true"` uses the two-stage flow for a z-stream upgrade. `curator` engine only, the `rosa-hcp` engine is always two-stage. |
-| `capi-namespace` | `rosa-hcp` engine | Namespace of the CAPI `Cluster` of this ManagedCluster. |
-| `capi-cluster-name` | no | Name of the CAPI `Cluster`. Defaults to the ManagedCluster name. |
-| `acknowledge-version-gates` | no | `rosa-hcp` engine only. Comma separated minors whose version gate you acknowledge, for example `4.21` or `4.21,4.22` for an EUS path. The policy sets `versionGate: Acknowledge` on the `ROSAControlPlane` only for a hop whose target minor is listed, so an acknowledgement covers one upgrade and a leftover value does nothing for the next minor. `true` is rejected. A minor above the minor of `desired-version` or a malformed entry makes the contract invalid. Without it a minor upgrade waits until somebody acknowledges the gate. |
+| `window-start` | yes | RFC3339 time when the maintenance window opens, for example `2026-12-05T22:00:00+01:00`. |
 
 All clusters in an eligible wave start in parallel. There is no concurrency cap, size the waves instead.
 
@@ -61,8 +61,8 @@ Set these annotations on the hub ManagedCluster, the one ACM labels `local-clust
 
 | Annotation | Description |
 |---|---|
-| `paused` | `"true"` stops the policy from starting any new stage on any cluster. |
 | `max-wave` | Integer. Waves above this number are not started, in every wave group. Raise it to release the next wave. |
+| `paused` | `"true"` stops the policy from starting any new stage on any cluster. |
 
 ## Dependencies
 - `acm-placements` for the `env-bound-hub-placement` and `env-bound-nohub-placement` placements
