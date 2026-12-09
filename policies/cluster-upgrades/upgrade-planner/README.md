@@ -8,7 +8,6 @@ The `cluster-upgrade-planner` policy runs on the hub. For every `ManagedCluster`
 The `cluster-upgrade-planner-status` policy is the inform companion. It reports:
   - invalid contracts, as a `<message>` placeholder on the offending annotation
   - unknown `cluster-upgrade.bry-tam.io/` annotation and label keys on any ManagedCluster, because a mistyped key is otherwise ignored without any message
-  - the renamed `allow-not-recommended` key
   - clusters whose engine reports `phase: Failed`
   - clusters that are still not done after `window-end`
 

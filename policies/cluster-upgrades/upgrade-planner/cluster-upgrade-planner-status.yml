@@ -18,17 +18,7 @@ object-templates-raw: |
       {{- range $key, $v := (dig "metadata" "annotations" (dict) $mc) }}
         {{- if hasPrefix $p $key }}
           {{- $short := trimPrefix $p $key }}
-          {{- if eq $short "allow-not-recommended" }}
-
-  - complianceType: musthave
-    objectDefinition:
-      apiVersion: cluster.open-cluster-management.io/v1
-      kind: ManagedCluster
-      metadata:
-        name: '{{ $mcName }}'
-        annotations:
-          {{ $key }}: '<renamed to force-upgrade, the old key is ignored, remove it>'
-          {{- else if not (has $short $validKeys) }}
+          {{- if not (has $short $validKeys) }}
 
   - complianceType: musthave
     objectDefinition:

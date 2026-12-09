@@ -101,7 +101,7 @@ Notes:
 | Area | Scenarios | What is checked |
 |---|---|---|
 | Contract validation | `bry-typo`, `eus-fixed`, `eus-midhop`, `eus-atdesired`, `eus-stale`, `minor-nochan`, `minor-ok`, `major`, `st-bad`, `pl-engine-bad` | Intermediate requires an `eus-*` channel; EUS arithmetic only while the current minor is below the intermediate; stale intermediate marked invalid; jump over one minor needs an intermediate; major upgrade only from the last minor to the next major `.0`; engine-specific annotation rules |
-| Unknown keys and renames | `unk`, `old-key`, `force-on`, `force-off`, `stale-force`, `stale-force-running`, `force-kept` | Unknown annotation and label keys flagged; renamed `allow-not-recommended` flagged and ignored; stale force annotation triggers curator reset |
+| Unknown keys and force | `unk`, `force-on`, `force-off`, `stale-force`, `stale-force-running`, `force-kept` | Unknown annotation and label keys flagged; stale force annotation triggers curator reset |
 | Planner states | `basic`, `paused`, `maxwave`, `hold` cases in `waves` | Invalid, Held, Paused, WaitingWindow, Unavailable, Blocked, Ready, Done; `go` true only when Ready |
 | Waves and groups | `waves`, `waves-done`, `wg`, `wg-done`, `sa-wave`, `cap-waves` | Lower wave blocks higher wave in the same group only; groups independent |
 | Race with stale state | `pl-stale`, `pl-stale2`, `pl-failed`, `pl-failed2`, `pl-twostage`, `pl-twostage-done` | `planId` and `observedPlan` stop a stale Done from releasing a later wave; failed engine blocks later waves |
