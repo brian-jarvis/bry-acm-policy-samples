@@ -74,6 +74,7 @@ Documentation: [Upgrading managed clusters with ClusterCurator](https://docs.red
 
 Notes:
   - [TESTING.md](./TESTING.md) is the record of what was tested live and in the local harness, the defects found and what is not tested.
+  - Hosted control plane clusters are supported by the curator engine only when the hub is the HyperShift hosting cluster. A hosted cluster on a separate hosting cluster is not supported and would be treated as a standalone cluster. Supporting it could be a future enhancement, see the [curator engine](./upgrade-curator/README.md).
   - The hub, the ManagedCluster labelled `local-cluster`, is never upgraded by these policies. It is excluded with the label selector `local-cluster!=true` in the ManagedCluster lookup, not by name.
   - Use `remediationAction: inform` on an engine policy for a dry run. The compliance message shows which objects would be changed.
   - Upgrading from the earlier single `cluster-upgrade` policy: remove the old `cluster-upgrade` and `cluster-upgrade-status` policies, the `cluster-upgrade` PolicySet and the `cluster-upgrade-binding` PlacementBinding. The curator engine keeps the `cluster-upgrade-stage` ConfigMaps, so an upgrade that is in flight continues, the planner and engine then publish their ConfigMaps on the first evaluation.

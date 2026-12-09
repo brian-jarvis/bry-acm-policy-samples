@@ -37,6 +37,7 @@ Hosted clusters use the native ClusterCurator `ControlPlane` and `NodePools` upg
 - `acm-placements` for the `env-bound-hub-placement` (hub policies) and `env-bound-nohub-placement` (`cluster-upgrade-pools`) placements
 - `cluster-health` (optional), its MachineConfigPool and node checks tolerate paused pools while an upgrade is in progress
 - The `cluster-curator-controller` is part of ACM/MCE, nothing else needs to be installed
+- For hosted control plane clusters, the HyperShift hosting cluster must be the hub. See the limitation below.
 
 ## Details
 ACM Minimal Version: 2.12 for standalone clusters, 2.16 for hosted minor, two-stage and EUS upgrades. Only ACM 5.0 was tested, see Version Support in the [overview](../README.md) and [TESTING.md](../TESTING.md).
@@ -73,6 +74,7 @@ Notes:
 - **cluster-upgrade-curator-status / cluster-upgrade-curator-status-eval**: an inform `ConfigurationPolicy`. It reports a `ManagedClusterInfo` that says the upgrade failed (expects `upgradeFailed: false`). For a standalone cluster that has waited in the `ControlPlane` stage for more than 10 minutes while the replicated `cluster-upgrade-pools` policy is not `Compliant`, it expects that policy to be `Compliant`, which surfaces a bad `node-pools` list or a pools policy that is not applying. A failed ClusterCurator is reported by the planner status policy through the progress ConfigMap. For a hosted cluster with a minor or major change that is waiting (no job running, no upgrade in progress) while the `HostedCluster` reports `ClusterVersionUpgradeable=False`, it expects that condition to be `True`, which makes the policy NonCompliant and shows the reason in the compliance message.
 
 ### Limitations and things to verify
+  - Hosted control plane clusters are supported only when the `HostedCluster` and `NodePool` objects live on the hub, that is when the hub is the HyperShift hosting cluster. The curator controller patches them with the hub client and the template detects a hosted cluster by looking up `HostedCluster` objects on the hub. A hosted cluster whose hosting cluster is a separate managed cluster is not supported: the template would treat it as a standalone cluster and run the MachineConfigPool flow, which does not apply to it. Supporting a separate hosting cluster is a possible future enhancement, for example a separate engine or a spoke policy on the hosting cluster that patches the `HostedCluster` and `NodePools` there. Only the hub as hosting cluster was tested.
   - A failed or stuck ClusterCurator is not retried by this policy, because identical specs do nothing. Change the spec (for example, bump `monitor-timeout`) or delete the curator after fixing the cause.
   - An existing ClusterCurator named after the cluster, such as the Hive install curator, is adopted and updated by this policy.
   - The hub `config-policy-controller` reads and writes ClusterCurators and, for hosted clusters, reads HostedClusters and NodePools. Its ClusterRole is a wildcard upstream and the lookups worked on ACM 5.0, so no extra RBAC is shipped for the hub policies. Only the spoke policy needs `hub-template-auth`.
