@@ -14,10 +14,10 @@ The `cluster-upgrade-planner-status` policy is the inform companion. It reports:
 
 ## Dependencies
 - `acm-placements` for the `env-bound-hub-placement` placement
-- At least one upgrade engine: [`upgrade-curator`](../upgrade-curator/) or [`upgrade-capi`](../upgrade-capi/)
+- At least one upgrade engine: [`upgrade-curator`](../upgrade-curator/) or [`upgrade-rosa-hcp`](../upgrade-rosa-hcp/)
 
 ## Details
-ACM Minimal Version: 2.12 (written and designed against ACM 5)
+ACM Minimal Version: 2.12 (the planner itself needs 2.8 for `lookup` with a label selector, the supported range starts at 2.12). Only ACM 5.0 was tested, see Version Support in the [overview](../README.md) and [TESTING.md](../TESTING.md).
 Documentation: [Upgrading managed clusters with ClusterCurator](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/)
 
 Notes:
@@ -27,12 +27,12 @@ Notes:
 
 ## Implementation Details
 - **cluster-upgrade-planner / cluster-upgrade-planner-plan**: a `ConfigurationPolicy` with `object-templates-raw` evaluated on the hub. The templates run on the managed side of the policy framework (the hub, whatever its ManagedCluster is named) so that `now` can be used for the window check.
-  - Pass 1 reads and validates one cluster at a time. The result is a `problems` dictionary (annotation key to message) and a state dictionary. The checks: valid `engine`, semver `desired-version` (not lower than the current version), semver `intermediate-version`, RFC3339 window with `window-end` after `window-start`, integer `wave`, no `master` in `node-pools`, the EUS rules (`intermediate-version` needs an `eus-` channel, current minor +1, intermediate minor +1, a stale intermediate version, more than one minor needs an intermediate version, a major upgrade only from the last minor of a major to the first minor of the next major and without an intermediate version), a channel for minor changes (`curator` engine), and engine specific keys (`capi` needs `capi-namespace` and does not support `force-upgrade`, `force-two-stage` or `upstream`; `curator` does not accept the `capi` keys).
+  - Pass 1 reads and validates one cluster at a time. The result is a `problems` dictionary (annotation key to message) and a state dictionary. The checks: valid `engine`, semver `desired-version` (not lower than the current version), semver `intermediate-version`, RFC3339 window with `window-end` after `window-start`, integer `wave`, no `master` in `node-pools`, the EUS rules (`intermediate-version` needs an `eus-` channel, current minor +1, intermediate minor +1, a stale intermediate version, more than one minor needs an intermediate version, a major upgrade only from the last minor of a major to the first minor of the next major and without an intermediate version), a channel for minor changes (`curator` engine), and engine specific keys (`rosa-hcp` needs `capi-namespace` and does not support `force-upgrade`, `force-two-stage` or `upstream`; `curator` does not accept the `capi` keys).
   - A cluster is done when its progress ConfigMap says `phase: Done` for the current `planId`. Without a progress ConfigMap the current version must equal `desired-version`.
   - Pass 2 computes the state in this order: `Invalid`, `Done`, `Held`, `Paused`, `WaitingWindow`, `Unavailable`, `Blocked`, `Ready`. `Blocked` lists the clusters of lower waves in the same wave group that are not held and not done. `since` only changes when the state or the `planId` changes.
   - The plan ConfigMap is `mustonlyhave`, so manual edits are reverted. The `mustnothave` entries for clusters that are not opted in are found by listing plan ConfigMaps with the `cluster-upgrade.bry-tam.io/kind=plan` label.
 - **cluster-upgrade-planner-status / cluster-upgrade-planner-status-eval**: an inform `ConfigurationPolicy` that emits `musthave` expectations that cannot be met, so the NonCompliant message points at the problem. It reads the `problems` map from the plan instead of repeating the validation. An engine failure is reported by expecting the progress `failed` value to be `false`. An overdue cluster is reported by expecting the progress of the current `planId` to be `Done`.
 
 ### Limitations
-  - The templates were tested with a local harness, not the ACM engine. Verify on a live hub that `sha256sum` is available in the policy template engine (used for the `planId`) and that a `mustonlyhave` ConfigMap behaves as expected.
+  - The templates were tested with a local harness and on a live ACM 5.0 hub, including `sha256sum` for the `planId` and the `mustonlyhave` ConfigMaps. See [TESTING.md](../TESTING.md).
   - A planner state change can take a few minutes to reach an engine. Every hop goes through one policy evaluation and the ConfigMap watch. The compliant `evaluationInterval` is 1 minute.

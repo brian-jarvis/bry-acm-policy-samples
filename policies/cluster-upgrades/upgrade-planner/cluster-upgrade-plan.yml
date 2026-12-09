@@ -67,8 +67,8 @@ object-templates-raw: |
     {{- $wsT := toDate $layout $ws }}
     {{- $weT := toDate $layout $we }}
     {{- $problems := dict }}
-    {{- if not (has $engine (list "curator" "capi")) }}
-      {{- $_ := set $problems "engine" "<curator or capi required>" }}
+    {{- if not (has $engine (list "curator" "rosa-hcp")) }}
+      {{- $_ := set $problems "engine" "<curator or rosa-hcp required>" }}
     {{- end }}
     {{- if not (regexMatch $semverRe $desired) }}
       {{- $_ := set $problems "desired-version" "<x.y.z version required>" }}
@@ -92,18 +92,18 @@ object-templates-raw: |
     {{- if has "master" $pools }}
       {{- $_ := set $problems "node-pools" "<master must not be listed>" }}
     {{- end }}
-    {{- if eq $engine "capi" }}
+    {{- if eq $engine "rosa-hcp" }}
       {{- if not $capiNs }}
-        {{- $_ := set $problems "capi-namespace" "<required with engine capi>" }}
+        {{- $_ := set $problems "capi-namespace" "<required with engine rosa-hcp>" }}
       {{- end }}
       {{- if $forceUpgrade }}
-        {{- $_ := set $problems "force-upgrade" "<not supported by engine capi>" }}
+        {{- $_ := set $problems "force-upgrade" "<not supported by engine rosa-hcp>" }}
       {{- end }}
       {{- if $forceTwoStage }}
-        {{- $_ := set $problems "force-two-stage" "<not supported by engine capi, it is always two-stage>" }}
+        {{- $_ := set $problems "force-two-stage" "<not supported by engine rosa-hcp, it is always two-stage>" }}
       {{- end }}
       {{- if $upstream }}
-        {{- $_ := set $problems "upstream" "<not supported by engine capi>" }}
+        {{- $_ := set $problems "upstream" "<not supported by engine rosa-hcp>" }}
       {{- end }}
       {{/* ##  Only the format and an upper bound are checked. Minors at or below the current minor are left alone so an ## */}}
       {{/* ##  acknowledgement does not turn the contract invalid while the upgrade runs or after it is done. ## */}}
@@ -120,13 +120,13 @@ object-templates-raw: |
       {{- end }}
     {{- else if eq $engine "curator" }}
       {{- if $ackAnn }}
-        {{- $_ := set $problems "acknowledge-version-gates" "<only used by engine capi>" }}
+        {{- $_ := set $problems "acknowledge-version-gates" "<only used by engine rosa-hcp>" }}
       {{- end }}
       {{- if $capiNs }}
-        {{- $_ := set $problems "capi-namespace" "<only used by engine capi>" }}
+        {{- $_ := set $problems "capi-namespace" "<only used by engine rosa-hcp>" }}
       {{- end }}
       {{- if $capiName }}
-        {{- $_ := set $problems "capi-cluster-name" "<only used by engine capi>" }}
+        {{- $_ := set $problems "capi-cluster-name" "<only used by engine rosa-hcp>" }}
       {{- end }}
     {{- end }}
     {{- $minorChange := false }}

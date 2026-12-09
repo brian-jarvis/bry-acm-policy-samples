@@ -26,7 +26,7 @@ Notes:
     | `enabled`        | disabled     | disabled                   | enabled       | enabled                    |
 
   - Switching modes does not remove hosted clusters that already exist. Disabling `hypershift` while `HostedCluster` resources exist leaves those clusters without a controller, so move the label only on a hub that has no hosted clusters of the other type
-  - ROSA hosted control plane upgrades on a Cluster API hub are handled by the `engine: capi` of the [cluster upgrade policies](../../cluster-upgrades/upgrade-capi/)
+  - ROSA hosted control plane upgrades on a Cluster API hub are handled by the `engine: rosa-hcp` of the [cluster upgrade policies](../../cluster-upgrades/upgrade-rosa-hcp/)
 
 ## Implementation Details
 A single `ConfigurationPolicy` merges the component list into the `multiclusterengine` singleton

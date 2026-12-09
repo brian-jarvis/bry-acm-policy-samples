@@ -39,7 +39,7 @@ Hosted clusters use the native ClusterCurator `ControlPlane` and `NodePools` upg
 - The `cluster-curator-controller` is part of ACM/MCE, nothing else needs to be installed
 
 ## Details
-ACM Minimal Version: 2.12 (written and designed against ACM 5)
+ACM Minimal Version: 2.12 for standalone clusters, 2.16 for hosted minor, two-stage and EUS upgrades. Only ACM 5.0 was tested, see Version Support in the [overview](../README.md) and [TESTING.md](../TESTING.md).
 Documentation: [Upgrading managed clusters with ClusterCurator](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/)
 
 Notes:
@@ -75,9 +75,9 @@ Notes:
 ### Limitations and things to verify
   - A failed or stuck ClusterCurator is not retried by this policy, because identical specs do nothing. Change the spec (for example, bump `monitor-timeout`) or delete the curator after fixing the cause.
   - An existing ClusterCurator named after the cluster, such as the Hive install curator, is adopted and updated by this policy.
-  - The `config-policy-controller` needs permission to read and write ClusterCurators and, for hosted clusters, to read HostedClusters and NodePools. Grant it with a `ClusterRole` if the lookups return nothing.
+  - The hub `config-policy-controller` reads and writes ClusterCurators and, for hosted clusters, reads HostedClusters and NodePools. Its ClusterRole is a wildcard upstream and the lookups worked on ACM 5.0, so no extra RBAC is shipped for the hub policies. Only the spoke policy needs `hub-template-auth`.
   - Cluster health policies such as `cluster-version-status` and `cluster-operator-status` report `Progressing` during an upgrade and will be NonCompliant until it is done. `cluster-health-eval` tolerates paused pools only while `ClusterVersion` is progressing, so the time between the `ControlPlane` and `NodePools` stages (pools still paused, nothing progressing) and the `NodePools` stage rollout show as NonCompliant. That is intended, it means a cluster is waiting for pool release.
   - The 60 second gates depend on periodic evaluation. The policy sets `evaluationInterval` to 1 minute when compliant. Stage changes are therefore not instant.
   - The EUS path of ACM 2.17 and MCE/ACM 5.0 sets `force: true` with an `ocp-release:<version>-multi` image, ignores `force-upgrade` (it always forces), needs registry access to `quay.io`, and requires continuous minors (current+1, current+2). It does not work for a disconnected cluster.
   - A standalone cluster with an older, pre-existing ClusterCurator that has `upgradeType` set (from a previous version of this policy) keeps that field. Delete the curator to clear it.
-  - The template logic was tested with a local template harness, not the ACM engine. Verify these against a live hub: the hub `ServiceAccount` can read ConfigMaps and Policies through `lookup`, the replicated policy status is current when read, the MachineConfigPool `Updated` condition right after unpause, a `ConfigurationPolicy` with no objects is Compliant, the `ManagedClusterInfo` `availableUpdates` and `channel` refresh time after the `ClusterVersion` channel is changed (the gate waits for it), the stale finished condition right after the hosted `ControlPlane` to `NodePools` change, the hosted EUS hops (changing `desiredUpdate` on the finished curator starts a new job, and HyperShift allows the node pools to stay two minor versions behind the control plane during the hops).
+  - The standalone and hosted flows, including EUS, the major upgrade 4.22 to 5.0, hub `ServiceAccount` lookups of ConfigMaps and Policies, replicated policy status, the pool `Updated` condition after unpause, and the `ManagedClusterInfo` refresh time after a channel change were verified on live ACM 5.0 clusters, see [TESTING.md](../TESTING.md). Not verified: any ACM version other than 5.0, coexistence with the native standalone `upgradeType` of MCE 5.1 and later, and disconnected clusters.

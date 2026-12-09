@@ -2,7 +2,7 @@
 apiVersion: policy.open-cluster-management.io/v1
 kind: PolicyGenerator
 metadata:
-  name: gen-policy-clusterupgradecapi
+  name: gen-policy-clusterupgraderosahcp
 policyDefaults:
   namespace: bry-tam-policies
   remediationAction: enforce
@@ -14,26 +14,26 @@ policyDefaults:
   standards:
     - "NIST SP 800-53"
   policyLabels:
-    policy_gen.name: cluster-upgrade-capi
+    policy_gen.name: cluster-upgrade-rosa-hcp
   severity: medium
   evaluationInterval:
     compliant: 1m
     noncompliant: 30s
   policySets:
-    - cluster-upgrade-capi
+    - cluster-upgrade-rosa-hcp
 
 placementBindingDefaults:
-  name: "cluster-upgrade-capi-binding"
+  name: "cluster-upgrade-rosa-hcp-binding"
 
 policies:
-  - name: cluster-upgrade-capi
+  - name: cluster-upgrade-rosa-hcp
     description: "Upgrade engine for ROSA hosted control plane clusters managed through Cluster API. Acts on the plans published by cluster-upgrade-planner that are Ready. The control plane is upgraded first (two hops for EUS), then the ROSAMachinePools."
     manifests:
-      - path: cluster-upgrade-capi-rosa.yml
-        name: cluster-upgrade-capi-rosa
+      - path: cluster-upgrade-rosa-hcp.yml
+        name: cluster-upgrade-rosa-hcp
 
 policySets:
-  - name: cluster-upgrade-capi
+  - name: cluster-upgrade-rosa-hcp
     placement:
       placementName: "env-bound-hub-placement"
 

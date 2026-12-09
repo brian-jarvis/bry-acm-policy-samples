@@ -5,5 +5,5 @@ kind: Kustomization
 resources:
   - upgrade-planner
   - upgrade-curator
-  - upgrade-capi
+  - upgrade-rosa-hcp
 
