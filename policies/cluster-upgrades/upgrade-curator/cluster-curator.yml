@@ -39,7 +39,8 @@ object-templates-raw: |
       {{- $ccNs = index $hostedNs $name }}
     {{- end }}
 
-    {{/* ##  Pools held during the ControlPlane stage and released in the NodePools stage ## */}}
+    {{/* ##  Pools held during the ControlPlane stage and released in the NodePools stage. Hosted defaults to all NodePools of the cluster, ## */}}
+    {{/* ##  standalone stays empty and cluster-upgrade-pools then uses every MachineConfigPool except master. ## */}}
     {{- $pools := list }}
     {{- range $pn := (splitList "," $poolsAnn) }}
       {{- if trim $pn }}
@@ -52,8 +53,6 @@ object-templates-raw: |
           {{- $pools = append $pools $np.metadata.name }}
         {{- end }}
       {{- end }}
-    {{- else if empty $pools }}
-      {{- $pools = list "worker" }}
     {{- end }}
 
     {{/* ##  Observed cluster version from ManagedClusterInfo ## */}}

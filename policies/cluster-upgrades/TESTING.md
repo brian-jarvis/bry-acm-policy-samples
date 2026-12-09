@@ -11,6 +11,8 @@ Two kinds of evidence exist and they are not equal:
 
 Every behaviour that depends on a controller (curator job, HyperShift, CAPA/OCM) was only accepted after a live run. Where a scenario is harness-only that is stated.
 
+The standalone default for `node-pools` was `worker` during the live runs and is now every MachineConfigPool except `master`. The `bry` runs set the pools explicitly and `faye` has only a `worker` pool, so no live run exercised the new default. It was verified in the harness only (`poolt.py`, spoke templates with `master`, `worker`, `infra` and `gpu` pools).
+
 The ROSA HCP engine was named `capi` (annotation `engine: capi`, policy `cluster-upgrade-capi`) during the live runs and was renamed to `rosa-hcp` afterwards. The rename changed names only. It was verified in the harness, not on a live cluster, and the value `capi` is now rejected as an invalid engine.
 
 ## Dependencies

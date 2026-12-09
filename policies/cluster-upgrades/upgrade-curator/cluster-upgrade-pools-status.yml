@@ -9,8 +9,20 @@ object-templates-raw: |
   {{- $pools := "{{hub dig "data" "pools" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
   {{- $checkUpgradeable := "{{hub dig "data" "check-upgradeable" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
-  {{- if or (eq $stage "ControlPlane") (eq $stage "NodePools") }}
+  {{/* ##  No pools published means every MachineConfigPool except master, resolved on the cluster so the hub never needs to list them. ## */}}
+  {{- $poolList := list }}
+  {{- if trim $pools }}
     {{- range $pn := (splitList "," $pools) }}
+      {{- $poolList = append $poolList (trim $pn) }}
+    {{- end }}
+  {{- else }}
+    {{- range $mcp := (lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" "").items }}
+      {{- $poolList = append $poolList $mcp.metadata.name }}
+    {{- end }}
+  {{- end }}
+
+  {{- if or (eq $stage "ControlPlane") (eq $stage "NodePools") }}
+    {{- range $pn := $poolList }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
 
   - complianceType: musthave
@@ -24,7 +36,7 @@ object-templates-raw: |
   {{- end }}
 
   {{- if eq $stage "NodePools" }}
-    {{- range $pn := (splitList "," $pools) }}
+    {{- range $pn := $poolList }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
 
   - complianceType: musthave
