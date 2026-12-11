@@ -46,7 +46,7 @@ policies:
         remediationAction: inform
 
   - name: cluster-upgrade-curator-status
-    description: "Reports curator engine clusters where the hub reports the upgrade as failed, or where the control plane stage is waiting for the node pools policy"
+    description: "Reports curator engine clusters where the hub reports the upgrade as failed, where the control plane stage is waiting for the node pools policy, or where an existing standalone ClusterCurator still has upgradeType set"
     remediationAction: inform
     categories:
       - "CA Security Assessment and Authorization"

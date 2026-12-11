@@ -35,6 +35,36 @@ object-templates-raw: |
             upgradeFailed: false
     {{- end }}
 
+    {{/* ##  A standalone curator that still has upgradeType set blocks the upgrade, see the progress ConfigMap message. ## */}}
+    {{/* ##  The expectation is that no such curator exists, so the user can review it and delete it. A running curator is skipped. ## */}}
+    {{- $isHosted := false }}
+    {{- range $hc := $hostedClusters }}
+      {{- if eq $hc.metadata.name $name }}
+        {{- $isHosted = true }}
+      {{- end }}
+    {{- end }}
+    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $name $name }}
+    {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
+    {{- $ccRunning := ne (dig "spec" "curatorJob" "" $cc) "" }}
+    {{- range $c := (dig "status" "conditions" (list) $cc) }}
+      {{- if and (eq $c.type "clustercurator-job") (eq $c.status "False") }}
+        {{- $ccRunning = true }}
+      {{- end }}
+    {{- end }}
+    {{- if and (eq (dig "state" "" $d) "Ready") (not $isHosted) (ne $exType "") (not $ccRunning) }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $name }}'
+      spec:
+        upgrade:
+          upgradeType: '{{ $exType }}'
+    {{- end }}
+
     {{/* ##  The ControlPlane stage has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
     {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
     {{- if and (eq (dig "stage" "" $cm) "ControlPlane") (eq (dig "desired" "" $cm) $desired) }}

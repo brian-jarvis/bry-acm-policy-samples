@@ -92,6 +92,11 @@ object-templates-raw: |
       {{- end }}
     {{- end }}
 
+    {{/* ##  A standalone curator that still has upgradeType set (left by an older version of these policies or another tool) ## */}}
+    {{/* ##  would pause and release pools natively on MCE 5.1 and later, next to cluster-upgrade-pools. musthave cannot remove the ## */}}
+    {{/* ##  field, so the upgrade is blocked until the user reviews the curator and deletes it. A running curator is left alone. ## */}}
+    {{- $staleType := and (not $hosted) (ne $exType "") (not $ccRunning) }}
+
     {{/* ##  Standalone clusters keep the stage in a ConfigMap on the hub that the cluster-upgrade-pools policy reads to ## */}}
     {{/* ##  pause and release the node pools. The curator only does the control plane, so this works on every MCE version. ## */}}
     {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
@@ -120,7 +125,7 @@ object-templates-raw: |
     {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
     {{- $chanReady := or (eq $channel "") (eq $channel $curChannel) }}
     {{- $offered := has $desired (dig "availableUpdates" (list) $ocp) }}
-    {{- $gateOpen := or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered)) }}
+    {{- $gateOpen := and (not $staleType) (or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered))) }}
 
     {{- $done := false }}
     {{- if $cpDone }}
@@ -282,7 +287,7 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
-        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ else if and $planGo $waitPools }}{{ printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}{{ end }}'
+        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if and $staleType (not $done) }}{{ printf "ClusterCurator %s/%s has upgradeType %s set, left by an older version of these policies or another tool. The upgrade is blocked until it is reviewed and the curator is deleted, the next evaluation then creates a new one" $ccNs $name $exType }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ else if and $planGo $waitPools }}{{ printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}{{ end }}'
         since: '{{ $progSince }}'
 
     {{- $go := and $planGo (not $terminating) }}
