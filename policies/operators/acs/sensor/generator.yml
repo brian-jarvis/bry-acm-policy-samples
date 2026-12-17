@@ -35,7 +35,7 @@ policies:
     hubTemplateOptions:
       serviceAccountName: acs-hub-serviceaccount
     dependencies:
-      - name: acs-central-init-bundle-cert
+      - name: acs-operator
         compliance: "Compliant"
     manifests:
       - path: propagate-admission-control-tls.yml
