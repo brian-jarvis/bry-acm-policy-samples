@@ -56,6 +56,13 @@ policies:
             kind: ConfigurationPolicy
             compliance: "Compliant"
 
+      - path: observability-2.17.yml
+        name: acm-observ-multiclusterobservability-preacm5
+        extraDependencies:
+          - name: thanos-secret
+            kind: ConfigurationPolicy
+            compliance: "Compliant"
+
 
   - name: acm-observe-status
     remediationAction: inform

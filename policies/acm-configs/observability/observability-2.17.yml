@@ -1,0 +1,43 @@
+---
+apiVersion: observability.open-cluster-management.io/v1beta2
+kind: MultiClusterObservability
+metadata:
+  name: observability
+  annotations:
+    ## flag to turn on perses dashboards in 2.17
+    observability.open-cluster-management.io/right-sizing-capable: '{{ (not (semverCompare ">5.0.0-0" (lookup "operator.open-cluster-management.io/v1" "MultiClusterHub" "open-cluster-management" "multiclusterhub").status.currentVersion)) | skipObject }}v1'
+spec:
+  observabilityAddonSpec: {}
+
+  ## to enable MCOA set the below to true and remove the annotation above.
+  ## Note this should not be done before 2.15.1 release has verified to fix MCOA
+  capabilities:
+    platform:
+      ## analytics should only be enabled in 2.17 of ACM
+      analytics:
+        namespaceRightSizingRecommendation:
+          enabled: true
+        virtualizationRightSizingRecommendation:
+          enabled: true
+      metrics:
+        default:
+          enabled: '{{hub default false (not (empty (index $.ManagedClusterLabels "observability-mcoa"))) | toRawJson | toBool hub}}'
+        ui:
+          enabled: '{{hub default false (not (empty (index $.ManagedClusterLabels "observability-mcoa"))) | toRawJson | toBool hub}}'
+    userWorkloads:
+      metrics:
+        default:
+          enabled: '{{hub default false (not (empty (index $.ManagedClusterLabels "observability-mcoa"))) | toRawJson | toBool hub}}'
+
+  storageConfig:
+    metricObjectStorage:
+      name: thanos-object-storage
+      key: thanos.yaml
+      tlsSecretName: noobaa-cert
+      tlsSecretMountPath: /etc/minio/certs
+
+  nodeSelector:
+    node-role.kubernetes.io/{{ hasNodesWithExactRoles "infra" | ternary "infra" "worker" }}: ""
+  tolerations:
+  - operator: Exists
+    key: node-role.kubernetes.io/infra
