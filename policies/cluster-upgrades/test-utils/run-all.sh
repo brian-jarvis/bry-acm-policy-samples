@@ -1,0 +1,21 @@
+#!/bin/bash
+# Runs every harness check. Build the harness first with ./build.sh.
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$HERE" || exit 1
+rc=0
+
+echo "== smoke: every gen.py scenario renders through planner and engines"
+python3 smoke.py || rc=1
+
+echo "== parity: planner plus curator engine against the previous combined policy"
+parity=$(python3 parity.py)
+echo "$parity" | grep -v "^OK"
+echo "$parity" | tail -1 | grep -qx "bad 0" || rc=1
+
+echo "== spoke pool templates"
+python3 poolt.py
+python3 pstat.py
+echo "== stale upgradeType handling"
+python3 stale.py
+
+exit $rc

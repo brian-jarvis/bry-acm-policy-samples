@@ -1,0 +1,43 @@
+#  Cluster upgrade test utilities
+
+  - Local harness used to test the cluster upgrade policy templates without a hub. It is the harness described in [TESTING.md](../TESTING.md).
+  - It renders each policy template with Go `text/template` and sprig, a fake `lookup` over fixture objects and a fixed `now`.
+  - It proves the template logic and that the rendered YAML is valid. It does **not** prove anything about the real ACM template engine, `lookup` RBAC, evaluation timing or controller behaviour. Those need a live hub.
+
+##  Requirements
+
+  - `python3` with `PyYAML`
+  - `podman`, used once by `build.sh` to compile the Go renderer, no local Go toolchain is needed
+
+##  Usage
+
+```
+./build.sh      # builds hbin into the work directory
+./run-all.sh    # runs every check
+```
+
+  - Generated files (`hbin`, fixtures, rendered output) go to `$HARNESS_WORK`, default `${TMPDIR:-/tmp}/cluster-upgrades-harness`, so nothing is written into the repo.
+  - To render one template against one scenario: `./render.sh ../upgrade-planner/cluster-upgrade-plan.yml basic [now]`
+  - To run the planner and the engines together for one scenario: `python3 chain.py <scenario> [now]`
+
+##  Files
+
+| File | Purpose |
+|---|---|
+| `main.go`, `go.mod`, `go.sum` | The renderer. Takes a template, a fixture file and a `now`, prints the rendered objects and checks the output is valid YAML |
+| `gen.py` | Fixture generator, about 134 named scenarios (planner, curator, hosted, ROSA HCP, status policies) |
+| `genlib.py` | The fixture helpers from `gen.py` as a library, used by `stale.py` |
+| `chain.py` | Runs the planner, feeds the plan to the engines and iterates progress ConfigMaps, like the controller loop |
+| `chainst.py` | Runs the status policies on top of a `chain.py` scenario |
+| `smoke.py` | Runs every `gen.py` scenario through `chain.py` and fails on any render or YAML error |
+| `parity.py`, `old/`, `scenarios.txt` | Checks the planner plus curator engine render the same objects as the previous combined policy. `old/` is a frozen copy of that policy |
+| `poolt.py`, `pstat.py` | Spoke templates for the pool pause and the pool status, with `master`, `worker`, `infra` and `gpu` pools |
+| `stale.py` | A stale `upgradeType` on an existing ClusterCurator |
+| `common.py` | Paths shared by the scripts |
+| `render.sh`, `build.sh`, `run-all.sh` | Entry points |
+
+##  Limits
+
+  - `smoke.py` and `parity.py` assert; `poolt.py`, `pstat.py` and `stale.py` print results that have to be read, they do not fail on a wrong result yet.
+  - The hub-template functions (`{{hub ... hub}}`) are replaced with fixed values by the scripts, they are not rendered by the harness.
+  - `chain.py` approximates the controllers, it does not model evaluation delays.

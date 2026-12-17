@@ -1,0 +1,384 @@
+---
+object-templates-raw: |
+  {{/* ##  Prefix used by every label and annotation this policy reads from the ManagedCluster ## */}}
+  {{- $p := "cluster-upgrade.bry-tam.io/" }}
+  {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
+  {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
+  {{- $layout := "2006-01-02T15:04:05Z07:00" }}
+
+  {{/* ##  Global controls are annotations on the hub ManagedCluster (local-cluster) ## */}}
+  {{- $hubMc := lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "local-cluster" }}
+  {{- $globalPaused := eq (dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc) "true" }}
+  {{- $maxWaveAnn := dig "metadata" "annotations" (printf "%smax-wave" $p) "" $hubMc }}
+  {{- $maxWave := atoi $maxWaveAnn }}
+
+  {{/* ##  Map of HostedCluster name to namespace. Only looked up when the HyperShift CRD exists. ## */}}
+  {{- $hostedNs := dict }}
+  {{- if (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "hostedclusters.hypershift.openshift.io") }}
+    {{- range $hc := (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" "" "").items }}
+      {{- $_ := set $hostedNs $hc.metadata.name $hc.metadata.namespace }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Pass 1: derive the state of every opted-in cluster. ## */}}
+  {{- $state := dict }}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true" $p)).items }}
+    {{- $name := $mc.metadata.name }}
+    {{- if eq $name "local-cluster" }}
+      {{- continue }}
+    {{- end }}
+
+    {{- $ann := dig "metadata" "annotations" (dict) $mc }}
+    {{- $desired := dig (printf "%sdesired-version" $p) "" $ann }}
+    {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
+    {{- $channel := dig (printf "%schannel" $p) "" $ann }}
+    {{- $waveAnn := dig (printf "%swave" $p) "1" $ann }}
+    {{- $waveGroup := default "default" (trim (dig (printf "%swave-group" $p) "" $ann)) }}
+    {{- $ws := dig (printf "%swindow-start" $p) "" $ann }}
+    {{- $we := dig (printf "%swindow-end" $p) "" $ann }}
+    {{- $poolsAnn := dig (printf "%snode-pools" $p) "" $ann }}
+    {{- $timeoutAnn := dig (printf "%smonitor-timeout" $p) "" $ann }}
+    {{- $upstream := dig (printf "%supstream" $p) "" $ann }}
+    {{/* ##  force-upgrade makes the ClusterCurator annotation set ClusterVersion spec.desiredUpdate.force, which skips the update graph checks ## */}}
+    {{- $forceUpgrade := eq (dig (printf "%sforce-upgrade" $p) "false" $ann) "true" }}
+    {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
+    {{- $force := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
+
+    {{/* ##  Validate the contract. Invalid clusters are never acted on and block later waves of their wave group. ## */}}
+    {{- $wsT := toDate $layout $ws }}
+    {{- $weT := toDate $layout $we }}
+    {{- $valid := and (regexMatch $semverRe $desired) (regexMatch $rfcRe $ws) (regexMatch $rfcRe $we) (regexMatch `^[0-9]+$` $waveAnn) (not $wsT.IsZero) (not $weT.IsZero) ($weT.After $wsT) }}
+    {{- if $inter }}
+      {{- $valid = and $valid (regexMatch $semverRe $inter) }}
+    {{- end }}
+
+    {{/* ##  Hosted clusters have their curator in the HostedCluster namespace, standalone in the cluster namespace ## */}}
+    {{- $hosted := hasKey $hostedNs $name }}
+    {{- $ccNs := $name }}
+    {{- if $hosted }}
+      {{- $ccNs = index $hostedNs $name }}
+    {{- end }}
+
+    {{/* ##  Pools held during the ControlPlane stage and released in the NodePools stage ## */}}
+    {{- $pools := list }}
+    {{- range $pn := (splitList "," $poolsAnn) }}
+      {{- if trim $pn }}
+        {{- $pools = append $pools (trim $pn) }}
+      {{- end }}
+    {{- end }}
+    {{- if and (empty $pools) $hosted }}
+      {{- range $np := (lookup "hypershift.openshift.io/v1beta1" "NodePool" $ccNs "").items }}
+        {{- if eq $np.spec.clusterName $name }}
+          {{- $pools = append $pools $np.metadata.name }}
+        {{- end }}
+      {{- end }}
+    {{- else if empty $pools }}
+      {{- $pools = list "worker" }}
+    {{- end }}
+    {{- if has "master" $pools }}
+      {{- $valid = false }}
+    {{- end }}
+
+    {{/* ##  Observed cluster version from ManagedClusterInfo ## */}}
+    {{- $ocp := dig "status" "distributionInfo" "ocp" (dict) (lookup "internal.open-cluster-management.io/v1beta1" "ManagedClusterInfo" $name $name) }}
+    {{- $curVer := dig "version" "" $ocp }}
+    {{- $curOk := regexMatch $semverRe $curVer }}
+    {{- $curChannel := dig "channel" "" $ocp }}
+    {{- if and $valid $curOk }}
+      {{- if (semver $desired).LessThan (semver $curVer) }}
+        {{- $valid = false }}
+      {{- end }}
+    {{- end }}
+    {{- $minorChange := false }}
+    {{- if and $valid $curOk }}
+      {{- $cv := semver $curVer }}
+      {{- $dv := semver $desired }}
+      {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
+      {{/* ##  Keep these rules in sync with cluster-upgrade-status.yml, which reports them. A contract that breaks them is never acted on. ## */}}
+      {{/* ##  The EUS arithmetic only applies before the intermediate hop, the current minor moves during the upgrade. ## */}}
+      {{- if $inter }}
+        {{- if not (hasPrefix "eus-" $channel) }}
+          {{- $valid = false }}
+        {{- else if and (regexMatch $semverRe $inter) (lt (int $cv.Minor) (int (semver $inter).Minor)) (or (ne (int (semver $inter).Minor) (add (int $cv.Minor) 1)) (ne (int $dv.Minor) (add (int (semver $inter).Minor) 1)) (ne (mod (int $cv.Minor) 2) 0)) }}
+          {{- $valid = false }}
+        {{- else if and (regexMatch $semverRe $inter) (gt (int $cv.Minor) (int (semver $inter).Minor)) (ne $curVer $desired) }}
+          {{- $valid = false }}
+        {{- end }}
+      {{- else if gt (int $dv.Minor) (add (int $cv.Minor) 1) }}
+        {{- $valid = false }}
+      {{- else if and $minorChange (eq $channel "") }}
+        {{- $valid = false }}
+      {{- end }}
+    {{- end }}
+
+    {{- $available := false }}
+    {{- range $c := (dig "status" "conditions" (list) $mc) }}
+      {{- if and (eq $c.type "ManagedClusterConditionAvailable") (eq $c.status "True") }}
+        {{- $available = true }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Existing curator is the memory of which stage we are in ## */}}
+    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $ccNs $name }}
+    {{- $ours := eq (dig "metadata" "labels" "cluster-upgrade.bry-tam.io/managed-by" "" $cc) "cluster-upgrade" }}
+    {{- $terminating := ne (dig "metadata" "deletionTimestamp" "" $cc) "" }}
+    {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
+    {{- $exDesired := dig "spec" "upgrade" "desiredUpdate" "" $cc }}
+    {{- $exInter := dig "spec" "upgrade" "intermediateUpdate" "" $cc }}
+    {{/* ##  The controller clears spec.curatorJob when a job ends, pass or fail, so job progress is read from the ## */}}
+    {{/* ##  clustercurator-job condition: status True + Job_has_finished = finished, status True + Job_failed = failed ## */}}
+    {{- $jobName := dig "spec" "curatorJob" "" $cc }}
+    {{- $ccFinished := false }}
+    {{- $ccRunning := ne $jobName "" }}
+    {{- range $c := (dig "status" "conditions" (list) $cc) }}
+      {{- if eq $c.type "clustercurator-job" }}
+        {{- if and (eq $c.status "True") (eq $c.reason "Job_has_finished") }}
+          {{- $ccFinished = true }}
+        {{- else if eq $c.status "False" }}
+          {{- $ccRunning = true }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Standalone clusters keep the stage in a ConfigMap on the hub that the cluster-upgrade-pools policy reads to ## */}}
+    {{/* ##  pause and release the node pools. The curator only does the control plane, so this works on every MCE version. ## */}}
+    {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
+    {{- $cmStage := dig "stage" "" $cm }}
+    {{- $cmDesired := dig "desired" "" $cm }}
+    {{- $cmSince := dig "since" "" $cm }}
+    {{- $cmCurrent := and (not $hosted) (eq $cmDesired $desired) }}
+
+    {{/* ##  The replicated cluster-upgrade-pools policy is Compliant when the pools match the published stage ## */}}
+    {{- $poolsCompliant := false }}
+    {{- if not $hosted }}
+      {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
+        {{- if and (hasSuffix ".cluster-upgrade-pools" $pol.metadata.name) (eq (dig "status" "compliant" "" $pol) "Compliant") }}
+          {{- $poolsCompliant = true }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
+    {{/* ##  shows a minor change, so the published stage (standalone) or a curator running ControlPlane (hosted) keeps it two-stage. ## */}}
+    {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "ControlPlane" "NodePools" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
+    {{- $cpDone := and $valid $curOk (eq $curVer $desired) }}
+
+    {{/* ##  Standalone gate: the channel is set on the cluster first (stage Channel, applied by cluster-upgrade-pools), then the curator waits until ## */}}
+    {{/* ##  the target is listed as available, the curator rejects a version that is not offered by the channel yet. ## */}}
+    {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
+    {{- $chanReady := or (eq $channel "") (eq $channel $curChannel) }}
+    {{- $offered := has $desired (dig "availableUpdates" (list) $ocp) }}
+    {{- $gateOpen := or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered)) }}
+
+    {{- $done := false }}
+    {{- if $cpDone }}
+      {{- if not $twoStage }}
+        {{- $done = true }}
+      {{- else if $hosted }}
+        {{- if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
+          {{- $done = true }}
+        {{- end }}
+      {{- else if and $cmCurrent (eq $cmStage "done") }}
+        {{- $done = true }}
+      {{- end }}
+    {{- end }}
+
+    {{/* ##  Stage: single (z-stream), ControlPlane (workers held), NodePools (release workers), wait (hosted ControlPlane job still running) ## */}}
+    {{/* ##  Standalone NodePools starts once the curator finished, and stays B once published even if the curator disappears. ## */}}
+    {{/* ##  The controller starts no job when the cluster is already at the desired version, so control plane done and no job running also counts as finished. ## */}}
+    {{- $curFinished := or (and $ours (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and $cmCurrent (eq $cmStage "NodePools")) (and (not $hosted) $cpDone (not $ccRunning)) }}
+    {{- $stage := "" }}
+    {{- if and $valid (not $done) }}
+      {{- if not $twoStage }}
+        {{- $stage = "single" }}
+      {{- else if not $cpDone }}
+        {{- $stage = "ControlPlane" }}
+      {{- else if $hosted }}
+        {{- if and $ours (eq $exType "ControlPlane") $ccRunning }}
+          {{- $stage = "wait" }}
+        {{- else }}
+          {{- $stage = "NodePools" }}
+        {{- end }}
+      {{- else if $curFinished }}
+        {{- $stage = "NodePools" }}
+      {{- else }}
+        {{- $stage = "ControlPlane" }}
+      {{- end }}
+    {{- end }}
+
+    {{- $inWindow := and $valid ((now).After $wsT) ((now).Before $weT) }}
+    {{- $upgradeType := "" }}
+    {{- $newInter := $inter }}
+    {{- $timeout := 120 }}
+    {{/* ##  The hosted curator has no EUS path (intermediateUpdate would run the standalone Hive code), so hosted EUS is two ## */}}
+    {{/* ##  ControlPlane hops. Hop 1 targets the intermediate, hop 2 the desired version once the hop 1 job has ended. ## */}}
+    {{/* ##  The node pools are only touched by the NodePools stage, they skip the intermediate release. ## */}}
+    {{- $curatorDesired := $desired }}
+    {{- if $hosted }}
+      {{- $newInter = "" }}
+      {{- if eq $stage "ControlPlane" }}
+        {{- $upgradeType = "ControlPlane" }}
+        {{- if $inter }}
+          {{- $timeout = 240 }}
+          {{- if and $curOk (regexMatch $semverRe $inter) }}
+            {{- if or ((semver $curVer).LessThan (semver $inter)) (and $ours (eq $exDesired $inter) $ccRunning) }}
+              {{- $curatorDesired = $inter }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- else if eq $stage "NodePools" }}
+        {{- $upgradeType = "NodePools" }}
+        {{- $timeout = 240 }}
+      {{- end }}
+    {{- else if and (eq $stage "ControlPlane") $inter }}
+      {{- $timeout = 240 }}
+    {{- end }}
+    {{- if gt (atoi $timeoutAnn) 0 }}
+      {{- $timeout = atoi $timeoutAnn }}
+    {{- end }}
+
+    {{/* ##  Standalone publishes the stage and holds the curator back in the ControlPlane stage until the pools are confirmed paused. ## */}}
+    {{/* ##  The NodePools stage becomes done once the pools were released for at least a minute and the pools policy is Compliant again. ## */}}
+    {{- $publish := "" }}
+    {{- $emitCurator := has $stage (list "single" "ControlPlane" "NodePools") }}
+    {{- if and (not $hosted) $twoStage $valid (not $done) }}
+      {{- $emitCurator = false }}
+      {{- $ageSec := 0 }}
+      {{- if and $cmCurrent (eq $cmStage $stage) (not (toDate $layout $cmSince).IsZero) }}
+        {{- $ageSec = int (((now).Sub (toDate $layout $cmSince)).Seconds) }}
+      {{- end }}
+      {{- if eq $stage "ControlPlane" }}
+        {{/* ##  The pools are only paused once the curator can start, until then the stage stays Channel. A published ControlPlane stage is kept. ## */}}
+        {{- if or $gateOpen (and $cmCurrent (eq $cmStage "ControlPlane")) }}
+          {{- $publish = "ControlPlane" }}
+        {{- else }}
+          {{- $publish = "Channel" }}
+        {{- end }}
+        {{- $emitCurator = and (ge $ageSec 60) $poolsCompliant }}
+      {{- else if eq $stage "NodePools" }}
+        {{- $publish = "NodePools" }}
+        {{- if and (ge $ageSec 60) $poolsCompliant }}
+          {{- $publish = "done" }}
+        {{- end }}
+      {{- end }}
+    {{- else if and (not $hosted) $valid (not $done) (not $twoStage) (not $chanReady) }}
+      {{- $publish = "Channel" }}
+    {{- else if and (not $hosted) $valid $cpDone $cmCurrent (eq $cmStage "Channel") }}
+      {{- $publish = "done" }}
+    {{- end }}
+    {{- if not $gateOpen }}
+      {{- $emitCurator = false }}
+    {{- end }}
+    {{- $pubSince := (now).UTC.Format $layout }}
+    {{- if and $cmCurrent (eq $cmStage $publish) (not (toDate $layout $cmSince).IsZero) }}
+      {{- $pubSince = $cmSince }}
+    {{- end }}
+
+    {{/* ##  Intermediate updates cannot be added, removed or have the desired update changed on an existing curator ## */}}
+    {{/* ##  A curator that still carries the force annotation from an earlier run is recreated, musthave cannot remove an annotation ## */}}
+    {{- $staleForce := and $ours (not $forceUpgrade) (eq (dig "metadata" "annotations" "cluster.open-cluster-management.io/upgrade-allow-not-recommended-versions" "" $cc) "true") (not $ccRunning) }}
+    {{- $reset := and $ours (or (ne $exInter $newInter) (and (ne $exInter "") (ne $exDesired $desired)) $staleForce) }}
+
+    {{- $_ := set $state $name (dict
+          "wave" (atoi $waveAnn)
+          "waveGroup" $waveGroup
+          "hold" $hold
+          "done" $done
+          "eligible" (and $valid (has $stage (list "single" "ControlPlane" "NodePools")) $available $inWindow (not $hold) (not $terminating))
+          "reset" $reset
+          "ccNs" $ccNs
+          "desired" $desired
+          "curatorDesired" $curatorDesired
+          "channel" (ternary "" $channel (or (not $hosted) (eq $channel $curChannel)))
+          "channelAnn" $channel
+          "upstream" $upstream
+          "intermediate" $newInter
+          "upgradeType" $upgradeType
+          "pools" (and (ne $upgradeType "") $pools)
+          "poolsCsv" (join "," $pools)
+          "publish" $publish
+          "pubSince" $pubSince
+          "emitCurator" $emitCurator
+          "timeout" $timeout
+          "forceUpgrade" $forceUpgrade) }}
+  {{- end }}
+
+  {{/* ##  Pass 2: emit curators for clusters that are eligible and not blocked by an earlier wave. ## */}}
+  {{- range $name, $s := $state }}
+    {{- $blocked := false }}
+    {{- range $other, $o := $state }}
+      {{- if and (eq $o.waveGroup $s.waveGroup) (lt $o.wave $s.wave) (not $o.hold) (not $o.done) }}
+        {{- $blocked = true }}
+      {{- end }}
+    {{- end }}
+
+    {{- $go := and $s.eligible (not $blocked) (not $globalPaused) (or (eq $maxWaveAnn "") (le $s.wave $maxWave)) }}
+
+    {{- if or (and $go (has $s.publish (list "Channel" "ControlPlane" "NodePools"))) (eq $s.publish "done") }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-stage
+        namespace: '{{ $name }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        stage: '{{ $s.publish }}'
+        desired: '{{ $s.desired }}'
+        pools: '{{ $s.poolsCsv }}'
+        channel: '{{ $s.channelAnn }}'
+        since: '{{ $s.pubSince }}'
+    {{- end }}
+
+    {{- if and $go $s.emitCurator }}
+      {{- if $s.reset }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $s.ccNs }}'
+      {{- else }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $s.ccNs }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+        {{- if $s.forceUpgrade }}
+        annotations:
+          cluster.open-cluster-management.io/upgrade-allow-not-recommended-versions: 'true'
+        {{- end }}
+      spec:
+        desiredCuration: upgrade
+        upgrade:
+          desiredUpdate: '{{ $s.curatorDesired }}'
+          monitorTimeout: {{ $s.timeout }}
+        {{- if $s.upgradeType }}
+          upgradeType: '{{ $s.upgradeType }}'
+        {{- end }}
+        {{- if $s.channel }}
+          channel: '{{ $s.channel }}'
+        {{- end }}
+        {{- if $s.upstream }}
+          upstream: '{{ $s.upstream }}'
+        {{- end }}
+        {{- if $s.intermediate }}
+          intermediateUpdate: '{{ $s.intermediate }}'
+        {{- end }}
+        {{- if $s.pools }}
+          nodePoolNames: {{ toJson $s.pools }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+
