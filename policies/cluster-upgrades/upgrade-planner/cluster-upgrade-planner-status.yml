@@ -75,11 +75,53 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
+  {{/* ##  Orphaned progress. A cluster that left the plan has no plan ConfigMap, the engines mark what it left behind with orphanSince and ## */}}
+  {{/* ##  clean it up after ten minutes. A marker still there after an hour means the cleanup is stuck, for example a curator job that never ends. ## */}}
+  {{- range $x := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=progress").items }}
+    {{- if eq (dig "data" "orphaned" "" $x) "true" }}
+      {{- $orphanSince := toDate $layout (dig "data" "orphanSince" "" $x) }}
+      {{- if and (not $orphanSince.IsZero) (ge (int ((now).Sub $orphanSince).Seconds) 3600) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $x.metadata.namespace }}'
+      data:
+        orphaned: 'false'
+      {{- end }}
+    {{- end }}
+  {{- end }}
+
   {{/* ##  Plans published by cluster-upgrade-planner ## */}}
   {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
     {{- $name := $plan.metadata.namespace }}
     {{- $d := dig "data" (dict) $plan }}
     {{- $state := dig "state" "" $d }}
+    {{- $planId := dig "planId" "" $d }}
+    {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
+
+    {{/* ##  A stage finished and the next one was not started for longer than the grace. The engine reports this whatever the plan state is, ## */}}
+    {{/* ##  so a hold, a closed window or a wave limit that stops an upgrade between the control plane and the workers is alerted too. ## */}}
+    {{- $stallGraceSeconds := 300 }}
+    {{- if and (ne $state "Invalid") (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "stalled" "false" $prog) "true") }}
+      {{- $stalledSince := toDate $layout (dig "stalledSince" "" $prog) }}
+      {{- if and (not $stalledSince.IsZero) (ge (int ((now).Sub $stalledSince).Seconds) $stallGraceSeconds) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $name }}'
+      data:
+        stalled: 'false'
+      {{- end }}
+    {{- end }}
+
     {{- if eq $state "Held" }}
       {{- continue }}
     {{- end }}
@@ -99,9 +141,6 @@ object-templates-raw: |
     {{- if eq $state "Invalid" }}
       {{- continue }}
     {{- end }}
-
-    {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
-    {{- $planId := dig "planId" "" $d }}
 
     {{/* ##  The engine reported a failure for the current plan. The message key of the progress ConfigMap has the details. ## */}}
     {{- if and (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "failed" "false" $prog) "true") }}

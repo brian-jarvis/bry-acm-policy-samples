@@ -37,7 +37,10 @@ object-templates-raw: |
     {{- end }}
 
   {{/* ##  The NodePools stage releases the node pools and puts the channel back, an EUS upgrade leaves the cluster on a stable channel. ## */}}
-  {{- else if eq $stage "NodePools" }}
+  {{/* ##  The done stage releases the pools as well, the hub publishes it when the release was compliant but a Compliant result that is older ## */}}
+  {{/* ##  than the stage would otherwise leave the pools paused. The cost is that the pools of a finished cluster cannot be paused by hand ## */}}
+  {{/* ##  while the done stage is published. ## */}}
+  {{- else if or (eq $stage "NodePools") (eq $stage "done") }}
     {{- range $pn := $poolList }}
       {{- if and (trim $pn) (ne (trim $pn) "master") }}
         {{- if lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" (trim $pn) }}

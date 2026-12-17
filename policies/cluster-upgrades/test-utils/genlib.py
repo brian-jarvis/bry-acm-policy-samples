@@ -24,7 +24,7 @@ W = {"window-start":"2026-11-30T00:00:00Z","window-end":"2026-12-02T00:00:00Z"}
 def A(**k):
     d=dict(W); d.update(k); return d
 def cm(ns, stage, desired, since, pools="worker", channel=""):
-    return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cluster-upgrade-stage","namespace":ns},
+    return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cluster-upgrade-stage","namespace":ns,"labels":{P+"managed-by":"cluster-upgrade"}},
             "data":{"stage":stage,"desired":desired,"since":since,"pools":pools,"channel":channel}}
 def pol(ns, compliant="Compliant"):
     return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",

@@ -18,6 +18,12 @@ python3 badinput.py || rc=1
 echo "== annotation keys: planner, status policy and README agree"
 python3 keys.py || rc=1
 
+echo "== stalled stages: engines, plan state and the planner-status alert"
+python3 stall.py || rc=1
+
+echo "== orphans: opt-out cleanup, pool release and the safety-net alert"
+python3 orphan.py || rc=1
+
 echo "== spoke pool templates"
 python3 poolt.py || rc=1
 python3 pstat.py

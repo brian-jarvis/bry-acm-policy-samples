@@ -11,6 +11,12 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
+  {{/* ##  Namespaces that have a plan, whatever its engine or state ## */}}
+  {{- $planNs := dict }}
+  {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- $_ := set $planNs $plan.metadata.namespace true }}
+  {{- end }}
+
   {{/* ##  The cluster-upgrade-planner policy validates the contract and publishes one plan ConfigMap per cluster in the cluster ## */}}
   {{/* ##  namespace. This policy only acts on plans for the curator engine, and only advances them while the plan says go. ## */}}
   {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
@@ -271,6 +277,22 @@ object-templates-raw: |
       {{- $progSince = dig "since" "" $prog }}
     {{- end }}
 
+    {{/* ##  Stalled: a stage finished and the next one has not started. The plan state does not matter, a running upgrade is never stopped, ## */}}
+    {{/* ##  but when the window closed, a hold was set or a wave limit applies after the control plane stage, the workers are left behind. ## */}}
+    {{/* ##  Standalone: the control plane reached the target and the NodePools stage is not published. Hosted: the NodePools curator is not ## */}}
+    {{/* ##  requested yet, or EUS hop 1 ended and hop 2 is not requested yet. The planner-status policy alerts once it lasts longer than its grace. ## */}}
+    {{- $stalledSa := and (not $hosted) $twoStage (not $done) (eq $stage "NodePools") $cmCurrent (eq $cmStage "ControlPlane") }}
+    {{- $stalledCp := and $hosted $twoStage (not $done) (eq $stage "NodePools") $ours (eq $exType "ControlPlane") (eq $exDesired $desired) (not $ccRunning) }}
+    {{- $stalledHop := and $hosted (ne $inter "") (not $done) (eq $stage "ControlPlane") $ours (eq $exDesired $inter) (ne $exDesired $curatorDesired) (not $ccRunning) }}
+    {{- $stalled := or $stalledSa $stalledCp $stalledHop }}
+    {{- $stalledSince := "" }}
+    {{- if $stalled }}
+      {{- $stalledSince = (now).UTC.Format $layout }}
+      {{- if and (eq (dig "stalled" "" $prog) "true") (eq (dig "observedPlan" "" $prog) $planId) (not (toDate $layout (dig "stalledSince" "" $prog)).IsZero) }}
+        {{- $stalledSince = dig "stalledSince" "" $prog }}
+      {{- end }}
+    {{- end }}
+
     {{- $message := "" }}
     {{- if eq $phase "Failed" }}
       {{- $message = printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}
@@ -280,6 +302,12 @@ object-templates-raw: |
       {{- $message = printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}
     {{- else if and $planGo $waitPools }}
       {{- $message = printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}
+    {{- else if $stalled }}
+      {{- if $stalledHop }}
+        {{- $message = printf "EUS hop 1 finished and hop 2 is not requested, plan state %s: %s" (dig "state" "" $d) (dig "reason" "" $d) }}
+      {{- else }}
+        {{- $message = printf "the control plane stage finished and the node pools are not released, plan state %s: %s" (dig "state" "" $d) (dig "reason" "" $d) }}
+      {{- end }}
     {{- end }}
 
   - complianceType: mustonlyhave
@@ -298,6 +326,9 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
+        stalled: '{{ $stalled }}'
+        stalledSince: '{{ $stalledSince }}'
+        stalledPools: {{ toJson (join "," $pools) }}
         message: {{ toJson $message }}
         since: '{{ $progSince }}'
 
@@ -368,6 +399,125 @@ object-templates-raw: |
           nodePoolNames: {{ toJson $pools }}
         {{- end }}
       {{- end }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Orphans: a cluster that left the plan (opted out, annotation removed) has no plan ConfigMap, but what the engine left behind stays. ## */}}
+  {{/* ##  After a grace period a standalone cluster still holding its node pools in the ControlPlane stage gets the NodePools stage so the ## */}}
+  {{/* ##  pools are released, once no curator job is running. The progress ConfigMap is removed after that and the stage ConfigMap a day ## */}}
+  {{/* ##  later, the delay gives the pools policy time to apply the release. A hosted ClusterCurator is left in place, it holds nothing. ## */}}
+  {{/* ##  The orphanSince key in the progress ConfigMap keeps the grace clock, the planner-status policy alerts when it is older than an hour. ## */}}
+  {{- $orphanGraceSeconds := 600 }}
+  {{- $stageKeepSeconds := 86400 }}
+  {{- $orphans := dict }}
+  {{- range $x := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=progress").items }}
+    {{- if and (eq (dig "data" "engine" "" $x) "curator") (not (hasKey $planNs $x.metadata.namespace)) }}
+      {{- $_ := set $orphans $x.metadata.namespace true }}
+    {{- end }}
+  {{- end }}
+  {{- range $x := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/managed-by=cluster-upgrade").items }}
+    {{- if and (eq $x.metadata.name "cluster-upgrade-stage") (not (hasKey $planNs $x.metadata.namespace)) }}
+      {{- $_ := set $orphans $x.metadata.namespace true }}
+    {{- end }}
+  {{- end }}
+  {{- range $ons, $flag := $orphans }}
+    {{- $hosted := hasKey $hostedNs $ons }}
+    {{- $prog := lookup "v1" "ConfigMap" $ons "cluster-upgrade-progress" }}
+    {{- $progD := dig "data" (dict) $prog }}
+    {{- $progEngine := dig "engine" "" $progD }}
+    {{- if not (or (eq $progEngine "") (eq $progEngine "curator")) }}
+      {{- continue }}
+    {{- end }}
+    {{- $hasProg := not (empty $prog) }}
+    {{- $sc := dig "data" (dict) (lookup "v1" "ConfigMap" $ons "cluster-upgrade-stage") }}
+    {{- $needsRelease := and (not $hosted) (eq (dig "stage" "" $sc) "ControlPlane") }}
+
+    {{- $orphanSince := (now).UTC.Format $layout }}
+    {{- if and (eq (dig "orphaned" "" $progD) "true") (not (toDate $layout (dig "orphanSince" "" $progD)).IsZero) }}
+      {{- $orphanSince = dig "orphanSince" "" $progD }}
+    {{- end }}
+    {{- $act := ge (int (((now).Sub (toDate $layout $orphanSince)).Seconds)) $orphanGraceSeconds }}
+
+    {{- $jobRunning := false }}
+    {{- if $needsRelease }}
+      {{- $occ := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $ons $ons }}
+      {{- $jobRunning = ne (dig "spec" "curatorJob" "" $occ) "" }}
+      {{- range $c := (dig "status" "conditions" (list) $occ) }}
+        {{- if and (eq $c.type "clustercurator-job") (eq $c.status "False") }}
+          {{- $jobRunning = true }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
+    {{- $release := and $act $needsRelease (not $jobRunning) }}
+    {{- $delProg := and $act $hasProg (not $needsRelease) }}
+    {{- $omsg := "the cluster has no upgrade plan, its upgrade objects are cleaned up after 10 minutes unless the plan returns" }}
+    {{- if and $act $needsRelease $jobRunning }}
+      {{- $omsg = "the cluster has no upgrade plan and its node pools are held, they are released when the running curator job ends" }}
+    {{- else if $release }}
+      {{- $omsg = "the cluster has no upgrade plan, the node pools are being released" }}
+    {{- end }}
+
+    {{- if and (or $hasProg $needsRelease) (not $delProg) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $ons }}'
+        labels:
+          cluster-upgrade.bry-tam.io/kind: progress
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        engine: curator
+        orphaned: 'true'
+        orphanSince: '{{ $orphanSince }}'
+        message: {{ toJson $omsg }}
+    {{- end }}
+
+    {{- if $delProg }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $ons }}'
+    {{- end }}
+
+    {{- if $release }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-stage
+        namespace: '{{ $ons }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+      data:
+        stage: NodePools
+        desired: {{ toJson (dig "desired" "" $sc) }}
+        pools: {{ toJson (dig "pools" "" $sc) }}
+        channel: {{ toJson (dig "channel" "" $sc) }}
+        check-upgradeable: 'false'
+        since: '{{ (now).UTC.Format $layout }}'
+    {{- end }}
+
+    {{- $scSince := toDate $layout (dig "since" "" $sc) }}
+    {{- if and (not (empty $sc)) (not $needsRelease) (not $scSince.IsZero) (ge (int (((now).Sub $scSince).Seconds)) $stageKeepSeconds) }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-stage
+        namespace: '{{ $ons }}'
     {{- end }}
   {{- end }}
 

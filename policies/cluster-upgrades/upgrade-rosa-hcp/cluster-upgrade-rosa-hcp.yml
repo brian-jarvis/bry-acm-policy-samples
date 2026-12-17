@@ -6,6 +6,12 @@ object-templates-raw: |
   {{/* ##  The ROSA API types only exist once the CAPI and CAPA components are enabled, do not look them up otherwise ## */}}
   {{- $capiReady := and (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "rosacontrolplanes.controlplane.cluster.x-k8s.io") (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "rosamachinepools.infrastructure.cluster.x-k8s.io") }}
 
+  {{/* ##  Namespaces that have a plan, whatever its engine or state ## */}}
+  {{- $planNs := dict }}
+  {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
+    {{- $_ := set $planNs $plan.metadata.namespace true }}
+  {{- end }}
+
   {{/* ##  The cluster-upgrade-planner policy validates the contract and publishes one plan ConfigMap per cluster in the cluster ## */}}
   {{/* ##  namespace. This policy only acts on plans for the rosa-hcp engine, and only advances them while the plan says go. ## */}}
   {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
@@ -96,6 +102,7 @@ object-templates-raw: |
     {{- $poolsFound := list }}
     {{- $poolsMissing := list }}
     {{- $poolsBehind := false }}
+    {{- $poolsBehindNames := list }}
     {{- $poolsUpgrading := false }}
     {{- if $mapped }}
       {{- range $pn := $pools }}
@@ -104,6 +111,7 @@ object-templates-raw: |
           {{- $poolsFound = append $poolsFound $pn }}
           {{- if ne (dig "spec" "version" "" $mp) $desired }}
             {{- $poolsBehind = true }}
+            {{- $poolsBehindNames = append $poolsBehindNames $pn }}
           {{- end }}
           {{- range $c := (dig "status" "conditions" (list) $mp) }}
             {{- if and (eq $c.type "RosaMachinePoolUpgrading") (eq $c.status "True") }}
@@ -212,6 +220,26 @@ object-templates-raw: |
       {{- $progSince = dig "since" "" $prog }}
     {{- end }}
 
+    {{/* ##  Stalled: a stage finished and the next one is not requested. The plan state does not matter, a running upgrade is never stopped, ## */}}
+    {{/* ##  but when the window closed, a hold was set or a wave limit applies after the control plane stage, the pools or hop 2 are left behind. ## */}}
+    {{/* ##  Only reported for a plan that this policy has already seen in the ControlPlane stage. The planner-status policy alerts once it lasts longer than its grace. ## */}}
+    {{- $started := and $progPlan (or (eq $progStage "ControlPlane") (eq (dig "stalled" "" $prog) "true")) }}
+    {{- $stalledPools := and $started (eq $phase "InProgress") (eq $stage "Pools") $poolsBehind (not $poolsUpgrading) }}
+    {{- $stalledHop := and $started (eq $phase "InProgress") (eq $stage "ControlPlane") (ne $inter "") $verOk (not $cpUpgrading) (eq $cpVer $inter) (ne $cpSpecVer $desired) }}
+    {{- $stalled := or $stalledPools $stalledHop }}
+    {{- $stalledSince := "" }}
+    {{- if $stalled }}
+      {{- $stalledSince = (now).UTC.Format $layout }}
+      {{- if and $progPlan (eq (dig "stalled" "" $prog) "true") (not (toDate $layout (dig "stalledSince" "" $prog)).IsZero) }}
+        {{- $stalledSince = dig "stalledSince" "" $prog }}
+      {{- end }}
+      {{- if and (not $message) $stalledHop }}
+        {{- $message = printf "EUS hop 1 finished and hop 2 is not requested, plan state %s: %s" (dig "state" "" $d) (dig "reason" "" $d) }}
+      {{- else if not $message }}
+        {{- $message = printf "the control plane stage finished and the pools are not upgraded, plan state %s: %s" (dig "state" "" $d) (dig "reason" "" $d) }}
+      {{- end }}
+    {{- end }}
+
   - complianceType: mustonlyhave
     objectDefinition:
       apiVersion: v1
@@ -228,6 +256,9 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
+        stalled: '{{ $stalled }}'
+        stalledSince: '{{ $stalledSince }}'
+        stalledPools: {{ toJson (join "," $poolsBehindNames) }}
         message: {{ toJson $message }}
         since: '{{ $progSince }}'
         waitSince: '{{ $waitSince }}'
@@ -278,5 +309,43 @@ object-templates-raw: |
         version: {{ toJson $desired }}
         {{- end }}
       {{- end }}
+    {{- end }}
+  {{- end }}
+
+  {{/* ##  Orphans: a cluster that left the plan has no plan ConfigMap. The engine holds nothing on the cluster, so the progress ## */}}
+  {{/* ##  ConfigMap is removed after a grace period. The orphanSince key keeps the clock, the planner-status policy alerts when it is ## */}}
+  {{/* ##  older than an hour. A plan that returns within the grace rewrites the progress ConfigMap and clears the marker. ## */}}
+  {{- $orphanGraceSeconds := 600 }}
+  {{- range $x := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=progress").items }}
+    {{- if or (ne (dig "data" "engine" "" $x) "rosa-hcp") (hasKey $planNs $x.metadata.namespace) }}
+      {{- continue }}
+    {{- end }}
+    {{- $ons := $x.metadata.namespace }}
+    {{- $orphanSince := (now).UTC.Format $layout }}
+    {{- if and (eq (dig "data" "orphaned" "" $x) "true") (not (toDate $layout (dig "data" "orphanSince" "" $x)).IsZero) }}
+      {{- $orphanSince = dig "data" "orphanSince" "" $x }}
+    {{- end }}
+    {{- if ge (int (((now).Sub (toDate $layout $orphanSince)).Seconds)) $orphanGraceSeconds }}
+
+  - complianceType: mustnothave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $ons }}'
+    {{- else }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $ons }}'
+      data:
+        orphaned: 'true'
+        orphanSince: '{{ $orphanSince }}'
+        message: "the cluster has no upgrade plan, its progress is removed after 10 minutes unless the plan returns"
     {{- end }}
   {{- end }}
