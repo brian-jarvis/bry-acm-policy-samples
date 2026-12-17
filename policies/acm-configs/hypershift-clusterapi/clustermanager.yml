@@ -23,6 +23,10 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
+  {{- if not $cm.spec.registrationConfiguration }}
+    {{- $_ := set $cm.spec "registrationConfiguration" dict }}
+  {{- end }}
+
   {{- $_ := set $cm.spec.registrationConfiguration "featureGates" $ftrs }}
   {{- $_ := set $cm.spec.registrationConfiguration "autoApproveUsers" (list "system:serviceaccount:multicluster-engine:agent-registration-bootstrap") }}
 
