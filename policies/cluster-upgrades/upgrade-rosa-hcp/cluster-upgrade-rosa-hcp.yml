@@ -228,12 +228,12 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
-        message: '{{ $message }}'
+        message: {{ toJson $message }}
         since: '{{ $progSince }}'
         waitSince: '{{ $waitSince }}'
-        waitTarget: '{{ ternary $target "" $waiting }}'
+        waitTarget: {{ toJson (ternary $target "" $waiting) }}
         offerSince: '{{ $offerSince }}'
-        offerTarget: '{{ ternary $target "" $notOffered }}'
+        offerTarget: {{ toJson (ternary $target "" $notOffered) }}
 
     {{- if and $planGo $mapped (eq $phase "InProgress") }}
       {{- if eq $stage "Channel" }}
@@ -243,12 +243,12 @@ object-templates-raw: |
       apiVersion: controlplane.cluster.x-k8s.io/v1beta2
       kind: ROSAControlPlane
       metadata:
-        name: '{{ $cpName }}'
-        namespace: '{{ $capiNs }}'
+        name: {{ toJson $cpName }}
+        namespace: {{ toJson $capiNs }}
       spec:
-        channel: '{{ $channel }}'
+        channel: {{ toJson $channel }}
         {{- if $wantGroup }}
-        channelGroup: '{{ $wantGroup }}'
+        channelGroup: {{ toJson $wantGroup }}
         {{- end }}
       {{- else if and (eq $stage "ControlPlane") $offered $cpFree $cpReady }}
 
@@ -257,10 +257,10 @@ object-templates-raw: |
       apiVersion: controlplane.cluster.x-k8s.io/v1beta2
       kind: ROSAControlPlane
       metadata:
-        name: '{{ $cpName }}'
-        namespace: '{{ $capiNs }}'
+        name: {{ toJson $cpName }}
+        namespace: {{ toJson $capiNs }}
       spec:
-        version: '{{ $target }}'
+        version: {{ toJson $target }}
         {{- if $ack }}
         versionGate: Acknowledge
         {{- end }}
@@ -272,10 +272,10 @@ object-templates-raw: |
       apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
       kind: ROSAMachinePool
       metadata:
-        name: '{{ $pn }}'
-        namespace: '{{ $capiNs }}'
+        name: {{ toJson $pn }}
+        namespace: {{ toJson $capiNs }}
       spec:
-        version: '{{ $desired }}'
+        version: {{ toJson $desired }}
         {{- end }}
       {{- end }}
     {{- end }}

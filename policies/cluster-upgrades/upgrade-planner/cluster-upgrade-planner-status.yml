@@ -47,6 +47,34 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
+  {{/* ##  Global controls with a value the planner cannot understand. The planner pauses every plan until they are fixed. ## */}}
+  {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" "local-cluster=true").items }}
+    {{- $hubAnn := dig "metadata" "annotations" (dict) $mc }}
+    {{- if not (has (dig (printf "%spaused" $p) "false" $hubAnn) (list "true" "false")) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: {{ toJson $mc.metadata.name }}
+        annotations:
+          cluster-upgrade.bry-tam.io/paused: '<true or false required, every plan is paused until this is fixed>'
+    {{- end }}
+    {{- $mwAnn := dig (printf "%smax-wave" $p) "" $hubAnn }}
+    {{- if and $mwAnn (not (regexMatch `^[0-9]{1,4}$` $mwAnn)) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1
+      kind: ManagedCluster
+      metadata:
+        name: {{ toJson $mc.metadata.name }}
+        annotations:
+          cluster-upgrade.bry-tam.io/max-wave: '<non-negative integer required, every plan is paused until this is fixed>'
+    {{- end }}
+  {{- end }}
+
   {{/* ##  Plans published by cluster-upgrade-planner ## */}}
   {{- range $plan := (lookup "v1" "ConfigMap" "" "" "cluster-upgrade.bry-tam.io/kind=plan").items }}
     {{- $name := $plan.metadata.namespace }}
@@ -66,7 +94,7 @@ object-templates-raw: |
       metadata:
         name: '{{ $name }}'
         annotations:
-          cluster-upgrade.bry-tam.io/{{ $key }}: '{{ $msg }}'
+          cluster-upgrade.bry-tam.io/{{ $key }}: {{ toJson $msg }}
     {{- end }}
     {{- if eq $state "Invalid" }}
       {{- continue }}

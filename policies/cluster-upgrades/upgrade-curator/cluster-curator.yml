@@ -271,6 +271,17 @@ object-templates-raw: |
       {{- $progSince = dig "since" "" $prog }}
     {{- end }}
 
+    {{- $message := "" }}
+    {{- if eq $phase "Failed" }}
+      {{- $message = printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}
+    {{- else if and $staleType (not $done) }}
+      {{- $message = printf "ClusterCurator %s/%s has upgradeType %s set, left by an older version of these policies or another tool. The upgrade is blocked until it is reviewed and the curator is deleted, the next evaluation then creates a new one" $ccNs $name $exType }}
+    {{- else if $blockedUpgradeable }}
+      {{- $message = printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}
+    {{- else if and $planGo $waitPools }}
+      {{- $message = printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}
+    {{- end }}
+
   - complianceType: mustonlyhave
     objectDefinition:
       apiVersion: v1
@@ -287,7 +298,7 @@ object-templates-raw: |
         phase: '{{ $phase }}'
         stage: '{{ $stage }}'
         failed: '{{ eq $phase "Failed" }}'
-        message: '{{ if eq $phase "Failed" }}{{ printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}{{ else if and $staleType (not $done) }}{{ printf "ClusterCurator %s/%s has upgradeType %s set, left by an older version of these policies or another tool. The upgrade is blocked until it is reviewed and the curator is deleted, the next evaluation then creates a new one" $ccNs $name $exType }}{{ else if $blockedUpgradeable }}{{ printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}{{ else if and $planGo $waitPools }}{{ printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}{{ end }}'
+        message: {{ toJson $message }}
         since: '{{ $progSince }}'
 
     {{- $go := and $planGo (not $terminating) }}
@@ -304,9 +315,9 @@ object-templates-raw: |
           cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
       data:
         stage: '{{ $publish }}'
-        desired: '{{ $desired }}'
-        pools: '{{ join "," $pools }}'
-        channel: '{{ $channel }}'
+        desired: {{ toJson $desired }}
+        pools: {{ toJson (join "," $pools) }}
+        channel: {{ toJson $channel }}
         check-upgradeable: '{{ and (not $hosted) $minorChange (eq $inter "") (not $forceUpgrade) }}'
         since: '{{ $pubSince }}'
     {{- end }}
@@ -339,19 +350,19 @@ object-templates-raw: |
       spec:
         desiredCuration: upgrade
         upgrade:
-          desiredUpdate: '{{ $curatorDesired }}'
+          desiredUpdate: {{ toJson $curatorDesired }}
           monitorTimeout: {{ $timeout }}
         {{- if $upgradeType }}
-          upgradeType: '{{ $upgradeType }}'
+          upgradeType: {{ toJson $upgradeType }}
         {{- end }}
         {{- if and $hosted (ne $channel "") (ne $channel $curChannel) }}
-          channel: '{{ $channel }}'
+          channel: {{ toJson $channel }}
         {{- end }}
         {{- if $upstream }}
-          upstream: '{{ $upstream }}'
+          upstream: {{ toJson $upstream }}
         {{- end }}
         {{- if $newInter }}
-          intermediateUpdate: '{{ $newInter }}'
+          intermediateUpdate: {{ toJson $newInter }}
         {{- end }}
         {{- if and $upgradeType $pools }}
           nodePoolNames: {{ toJson $pools }}

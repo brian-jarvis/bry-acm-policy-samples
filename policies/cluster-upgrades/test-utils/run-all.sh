@@ -12,8 +12,14 @@ parity=$(python3 parity.py)
 echo "$parity" | grep -v "^OK"
 echo "$parity" | tail -1 | grep -qx "bad 0" || rc=1
 
+echo "== bad input: quotes, newlines, invalid values, invalid global controls"
+python3 badinput.py || rc=1
+
+echo "== annotation keys: planner, status policy and README agree"
+python3 keys.py || rc=1
+
 echo "== spoke pool templates"
-python3 poolt.py
+python3 poolt.py || rc=1
 python3 pstat.py
 echo "== stale upgradeType handling"
 python3 stale.py

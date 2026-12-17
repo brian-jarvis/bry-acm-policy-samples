@@ -445,6 +445,31 @@ if sc=="cap-stuck-newtarget":
 if sc=="cap-stuck-recover":
     items += capi("r1","4.19.55",{"desired-version":"4.19.57","channel":"fast-4.19"},rosa("r1",N,"4.19.57","4.19.55","fast-4.19",["4.19.57"],upgrading=True))
     items.append(_wprog("2026-11-30T23:30:00Z"))
+if sc=="bad-input":
+    D={"desired-version":"4.20.46"}
+    items += mc("ok1","4.20.45",A(**D,**{"wave-group":"good"}))
+    items += mc("q-wg","4.20.45",A(**D,**{"wave-group":"it's"}))
+    items += mc("q-nl","4.20.45",A(**D,**{"wave-group":"a\nb"}))
+    items += mc("q-ch","4.21.1",A(**{"desired-version":"4.21.12","channel":"stable-4.21'x"}))
+    items += mc("q-up","4.20.45",A(**D,**{"upstream":"https://x/'\"y"}))
+    items += mc("q-np","4.20.45",A(**D,**{"node-pools":"wk',\"x"}))
+    items += mc("q-ns","4.20.45",A(**D,**{"capi-namespace":"ns\"x"}))
+    items += mc("q-de","4.20.45",A(**{"desired-version":"4.20.46'"}))
+    items += mc("b-hold","4.20.45",A(**D,**{"hold":"True"}))
+    items += mc("b-fu","4.20.45",A(**D,**{"force-upgrade":"yes"}))
+    items += mc("b-ts","4.20.45",A(**D,**{"force-two-stage":"1"}))
+    items += mc("b-mt","4.20.45",A(**D,**{"monitor-timeout":"abc"}))
+    items += mc("b-mt0","4.20.45",A(**D,**{"monitor-timeout":"0"}))
+    items += mc("b-wv","4.20.45",A(**D,**{"wave":"1x"}))
+    items += mc("ok-mt","4.20.45",A(**D,**{"wave-group":"good","monitor-timeout":"90","upstream":"https://example.com/graph","node-pools":"worker, infra"}))
+if sc=="bad-input-rosa":
+    items += capi("r1","4.19.55",{"desired-version":"4.19.57","channel":"fast-4.19"},rosa("r1",N,"4.19.57","4.19.55","fast-4.19",["4.19.57"],failure="it's \"bad\"\nsecond line: {x}"))
+    items += capi("r3","4.19.55",{"desired-version":"4.19.57","channel":"fast-4.19","monitor-timeout":"60"},rosa("r3","ns-r3","4.19.57","4.19.55","fast-4.19",["4.19.57"]))
+    items += capi("r2","4.20.10",{"desired-version":"4.20.12"},rosa("r2","ns-r2","4.20.10","4.20.10","",["4.20.12"],failure="it's \"bad\"\nsecond line: {x}"))
+if sc in ("hub-paused-bad","hub-maxwave-bad","hub-ok"):
+    items += mc("z1","4.20.45",A(**{"desired-version":"4.20.46"}))
+    ha={"hub-paused-bad":{"paused":"True"},"hub-maxwave-bad":{"max-wave":"two"},"hub-ok":{"paused":"false","max-wave":"3"}}[sc]
+    items.append({"apiVersion":"cluster.open-cluster-management.io/v1","kind":"ManagedCluster","metadata":{"name":"local-cluster","labels":{"local-cluster":"true"},"annotations":{P+k:v for k,v in ha.items()}}})
 for i in items:
     if i.get("kind")=="ManagedClusterInfo":
         o=i["status"]["distributionInfo"]["ocp"]

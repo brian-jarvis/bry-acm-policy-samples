@@ -30,7 +30,7 @@ object-templates-raw: |
       apiVersion: machineconfiguration.openshift.io/v1
       kind: MachineConfigPool
       metadata:
-        name: '{{ trim $pn }}'
+        name: {{ toJson (trim $pn) }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -44,7 +44,7 @@ object-templates-raw: |
       apiVersion: machineconfiguration.openshift.io/v1
       kind: MachineConfigPool
       metadata:
-        name: '{{ trim $pn }}'
+        name: {{ toJson (trim $pn) }}
       spec:
         paused: false
       status:

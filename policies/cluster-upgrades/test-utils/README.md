@@ -25,7 +25,7 @@
 | File | Purpose |
 |---|---|
 | `main.go`, `go.mod`, `go.sum` | The renderer. Takes a template, a fixture file and a `now`, prints the rendered objects and checks the output is valid YAML |
-| `gen.py` | Fixture generator, about 134 named scenarios (planner, curator, hosted, ROSA HCP, status policies) |
+| `gen.py` | Fixture generator, about 139 named scenarios (planner, curator, hosted, ROSA HCP, status policies) |
 | `genlib.py` | The fixture helpers from `gen.py` as a library, used by `stale.py` |
 | `chain.py` | Runs the planner, feeds the plan to the engines and iterates progress ConfigMaps, like the controller loop |
 | `chainst.py` | Runs the status policies on top of a `chain.py` scenario |
@@ -33,11 +33,13 @@
 | `parity.py`, `old/`, `scenarios.txt` | Checks the planner plus curator engine render the same objects as the previous combined policy. `old/` is a frozen copy of that policy |
 | `poolt.py`, `pstat.py` | Spoke templates for the pool pause and the pool status, with `master`, `worker`, `infra` and `gpu` pools |
 | `stale.py` | A stale `upgradeType` on an existing ClusterCurator |
+| `badinput.py` | Quotes, newlines and invalid values in annotations, provider messages with quotes and invalid global controls. Asserts that the bad cluster is `Invalid` or paused, the rest keeps working and the status policies render |
+| `keys.py` | Asserts the annotation keys the planner reads, the status policy key lists and the README tables match |
 | `common.py` | Paths shared by the scripts |
 | `render.sh`, `build.sh`, `run-all.sh` | Entry points |
 
 ##  Limits
 
-  - `smoke.py` and `parity.py` assert; `poolt.py`, `pstat.py` and `stale.py` print results that have to be read, they do not fail on a wrong result yet.
+  - `smoke.py`, `parity.py`, `badinput.py`, `keys.py` and `poolt.py` assert; `pstat.py` and `stale.py` print results that have to be read, they do not fail on a wrong result yet.
   - The hub-template functions (`{{hub ... hub}}`) are replaced with fixed values by the scripts, they are not rendered by the harness.
   - `chain.py` approximates the controllers, it does not model evaluation delays.

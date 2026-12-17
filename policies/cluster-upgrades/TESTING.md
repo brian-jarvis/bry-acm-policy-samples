@@ -96,7 +96,7 @@ Notes:
 
 ## Harness Scenarios
 
-134 fixture scenarios live in the harness (`gen.py`). Behaviours covered:
+139 fixture scenarios live in the harness (`gen.py`). Behaviours covered:
 
 | Area | Scenarios | What is checked |
 |---|---|---|
@@ -113,6 +113,8 @@ Notes:
 | Hub detection | `hub-renamed`, `paused`, `maxwave`, `unk` | The hub is found by the `local-cluster` label, not by name: a hub named differently is skipped and still carries the `paused` and `max-wave` controls |
 | Status policies | `st-fail`, `st-overdue`, `sa-st-overdue`, `chainst` runs | Failed curator, `upgradeFailed`, overdue after the window, stuck stage, engine failure |
 | ROSA HCP engine | `cap-*` (about 40 scenarios) | Channel first, offered gate, hop ordering, version gate by minor list, EUS hops, pool stage, pool settle delay, missing pools or mapping or CRDs, failed condition, channelGroup, stuck and not-offered detection |
+| Bad input | `bad-input`, `bad-input-rosa`, `hub-paused-bad`, `hub-maxwave-bad`, `hub-ok`, `badinput.py` | Quotes, double quotes and newlines in free text annotations, invalid booleans (`True`, `yes`), non-numeric `wave`, `monitor-timeout` and `max-wave`, provider failure messages with quotes. The bad cluster is `Invalid` with a problem on the annotation, other clusters still get a plan, an invalid `paused` or `max-wave` on the hub pauses every plan, the status policies render and report it. Rendered YAML is checked, so a value that breaks the policy fails the run |
+| Annotation keys | `keys.py` | The keys read by the planner, listed by the status policy and documented in the README are the same set |
 | Parity | `parity.py` over 83 scenarios | The planner plus curator engine renders the same curator and stage objects as the previous combined policy (`bad 0`) |
 
 ## Defects Found by Testing
@@ -134,6 +136,8 @@ Notes:
 | D13 | ROSA upgrade never requested | CAPA validates against `spec.channelGroup` | Engine sets `channelGroup`; stuck detection after 15 minutes |
 | D14 | Silent hold when OCM does not offer the target | Offered gate had no message | Progress message and Failed after 30 minutes (verified live in L24) |
 | D15 | Standalone minor/major upgrade never started, no visible reason | Pre-flight expected `ClusterVersion` `Upgradeable=True`, but the CVO omits the condition when nothing blocks the upgrade, so the pools policy stayed NonCompliant and the curator was held | Expectation is emitted only when `Upgradeable=False`; progress message names the pools policy as the blocker (found and verified live in L25) |
+| D16 | One cluster with a quote in a free text annotation (`wave-group`, `channel`, `upstream`, `node-pools`) or a provider failure message with a quote could stop the planner or the ROSA engine policy from rendering for every cluster | Values were written into single quoted YAML scalars unescaped | Values are written with `toJson`, and the planner validates the format of every free text annotation (found in review, harness only, not yet verified live) |
+| D17 | `hold: "True"`, `force-upgrade: "yes"` and a mistyped hub `paused` were silently treated as false, so a hold or a pause did not hold | Boolean annotations were compared with `"true"` only | The planner requires `true` or `false`, an invalid per cluster value makes the contract `Invalid`, an invalid hub control pauses every plan (found in review, harness only, not yet verified live) |
 
 ## Not Tested
 

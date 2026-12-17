@@ -4,6 +4,13 @@ object-templates-raw: |
   {{- $p := "cluster-upgrade.bry-tam.io/" }}
   {{- $semverRe := `^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` }}
   {{- $rfcRe := `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$` }}
+  {{/* ##  Free text annotations are restricted to the characters each field really needs. Values are also published with toJson, ## */}}
+  {{/* ##  so a stray quote can never break the YAML of the policy, the format checks keep the plan itself meaningful. ## */}}
+  {{- $channelRe := `^(stable|fast|eus|candidate|nightly)-[0-9]+\.[0-9]+$` }}
+  {{- $urlRe := `^https?://[^\s'"\\]+$` }}
+  {{- $dnsSubRe := `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` }}
+  {{- $dnsLabelRe := `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` }}
+  {{- $waveGroupRe := `^[A-Za-z0-9._-]{1,63}$` }}
   {{- $layout := "2006-01-02T15:04:05Z07:00" }}
 
   {{/* ##  Global controls are annotations on the hub ManagedCluster, the one labelled local-cluster ## */}}
@@ -11,9 +18,17 @@ object-templates-raw: |
   {{- range $h := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" "local-cluster=true").items }}
     {{- $hubMc = $h }}
   {{- end }}
-  {{- $globalPaused := eq (dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc) "true" }}
+  {{- $pausedAnn := dig "metadata" "annotations" (printf "%spaused" $p) "false" $hubMc }}
   {{- $maxWaveAnn := dig "metadata" "annotations" (printf "%smax-wave" $p) "" $hubMc }}
   {{- $maxWave := atoi $maxWaveAnn }}
+  {{/* ##  A global control that cannot be understood stops the plan, a typo must not release upgrades ## */}}
+  {{- $hubProblem := "" }}
+  {{- if not (has $pausedAnn (list "true" "false")) }}
+    {{- $hubProblem = "paused must be true or false" }}
+  {{- else if and $maxWaveAnn (not (regexMatch `^[0-9]{1,4}$` $maxWaveAnn)) }}
+    {{- $hubProblem = "max-wave must be a non-negative integer" }}
+  {{- end }}
+  {{- $globalPaused := or (eq $pausedAnn "true") (ne $hubProblem "") }}
 
   {{/* ##  Pass 1: read the contract of every opted-in cluster, validate it and work out if the cluster is done. ## */}}
   {{- $state := dict }}
@@ -35,9 +50,12 @@ object-templates-raw: |
     {{- $capiNs := trim (dig (printf "%scapi-namespace" $p) "" $ann) }}
     {{- $capiName := trim (dig (printf "%scapi-cluster-name" $p) "" $ann) }}
     {{- $ackAnn := dig (printf "%sacknowledge-version-gates" $p) "" $ann }}
-    {{- $forceUpgrade := eq (dig (printf "%sforce-upgrade" $p) "false" $ann) "true" }}
-    {{- $hold := eq (dig (printf "%shold" $p) "false" $ann) "true" }}
-    {{- $forceTwoStage := eq (dig (printf "%sforce-two-stage" $p) "false" $ann) "true" }}
+    {{- $forceUpgradeAnn := dig (printf "%sforce-upgrade" $p) "false" $ann }}
+    {{- $holdAnn := dig (printf "%shold" $p) "false" $ann }}
+    {{- $forceTwoStageAnn := dig (printf "%sforce-two-stage" $p) "false" $ann }}
+    {{- $forceUpgrade := eq $forceUpgradeAnn "true" }}
+    {{- $hold := eq $holdAnn "true" }}
+    {{- $forceTwoStage := eq $forceTwoStageAnn "true" }}
 
     {{/* ##  Pools are published as a trimmed list, each engine applies its own default when the list is empty ## */}}
     {{- $pools := list }}
@@ -86,8 +104,36 @@ object-templates-raw: |
     {{- else if and (regexMatch $rfcRe $ws) (not ($weT.After $wsT)) }}
       {{- $_ := set $problems "window-end" "<must be after window-start>" }}
     {{- end }}
-    {{- if not (regexMatch `^[0-9]+$` $waveAnn) }}
+    {{- if not (regexMatch `^[0-9]{1,4}$` $waveAnn) }}
       {{- $_ := set $problems "wave" "<integer required>" }}
+    {{- end }}
+    {{- if not (regexMatch $waveGroupRe $waveGroup) }}
+      {{- $_ := set $problems "wave-group" "<letters, digits, . _ - only, up to 63 characters>" }}
+    {{- end }}
+    {{- if and $channel (not (regexMatch $channelRe $channel)) }}
+      {{- $_ := set $problems "channel" "<channel such as stable-4.21 required, with the group stable, fast, eus, candidate or nightly>" }}
+    {{- end }}
+    {{- if and $upstream (not (regexMatch $urlRe $upstream)) }}
+      {{- $_ := set $problems "upstream" "<http or https URL without spaces or quotes required>" }}
+    {{- end }}
+    {{- if and $timeoutAnn (not (regexMatch `^[1-9][0-9]{0,5}$` $timeoutAnn)) }}
+      {{- $_ := set $problems "monitor-timeout" "<positive number of minutes required>" }}
+    {{- end }}
+    {{- range $bn, $bv := dict "hold" $holdAnn "force-upgrade" $forceUpgradeAnn "force-two-stage" $forceTwoStageAnn }}
+      {{- if not (has $bv (list "true" "false")) }}
+        {{- $_ := set $problems $bn "<true or false required>" }}
+      {{- end }}
+    {{- end }}
+    {{- range $pn := $pools }}
+      {{- if or (not (regexMatch $dnsSubRe $pn)) (gt (len $pn) 253) }}
+        {{- $_ := set $problems "node-pools" "<comma separated lowercase pool names required>" }}
+      {{- end }}
+    {{- end }}
+    {{- if and $capiNs (or (not (regexMatch $dnsLabelRe $capiNs)) (gt (len $capiNs) 63)) }}
+      {{- $_ := set $problems "capi-namespace" "<namespace name required>" }}
+    {{- end }}
+    {{- if and $capiName (or (not (regexMatch $dnsSubRe $capiName)) (gt (len $capiName) 253)) }}
+      {{- $_ := set $problems "capi-cluster-name" "<cluster name required>" }}
     {{- end }}
     {{- if has "master" $pools }}
       {{- $_ := set $problems "node-pools" "<master must not be listed>" }}
@@ -104,6 +150,9 @@ object-templates-raw: |
       {{- end }}
       {{- if $upstream }}
         {{- $_ := set $problems "upstream" "<not supported by engine rosa-hcp>" }}
+      {{- end }}
+      {{- if $timeoutAnn }}
+        {{- $_ := set $problems "monitor-timeout" "<only used by engine curator>" }}
       {{- end }}
       {{/* ##  Only the format and an upper bound are checked. Minors at or below the current minor are left alone so an ## */}}
       {{/* ##  acknowledgement does not turn the contract invalid while the upgrade runs or after it is done. ## */}}
@@ -226,6 +275,9 @@ object-templates-raw: |
     {{- else if $globalPaused }}
       {{- $pstate = "Paused" }}
       {{- $reason = "paused annotation is set on the hub ManagedCluster" }}
+      {{- if $hubProblem }}
+        {{- $reason = (printf "the global controls on the hub ManagedCluster are invalid, %s, the plan is paused" $hubProblem) }}
+      {{- end }}
     {{- else if and (ne $maxWaveAnn "") (gt $s.wave $maxWave) }}
       {{- $pstate = "Paused" }}
       {{- $reason = (printf "wave %d is above max-wave %d on the hub ManagedCluster" $s.wave $maxWave) }}
@@ -258,26 +310,26 @@ object-templates-raw: |
           cluster-upgrade.bry-tam.io/kind: plan
           cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
       data:
-        engine: '{{ $s.engine }}'
-        desired: '{{ $s.desired }}'
-        intermediate: '{{ $s.inter }}'
-        channel: '{{ $s.channel }}'
-        pools: '{{ $s.pools }}'
-        force-upgrade: '{{ $s.forceUpgrade }}'
-        force-two-stage: '{{ $s.forceTwoStage }}'
-        monitor-timeout: '{{ $s.timeout }}'
-        upstream: '{{ $s.upstream }}'
-        acknowledge-version-gates: '{{ $s.ackGates }}'
-        capi-namespace: '{{ $s.capiNs }}'
-        capi-cluster-name: '{{ $s.capiName }}'
-        wave: '{{ $s.wave }}'
-        wave-group: '{{ $s.waveGroup }}'
-        planId: '{{ $s.planId }}'
-        state: '{{ $pstate }}'
-        reason: '{{ $reason }}'
-        since: '{{ $since }}'
-        go: '{{ eq $pstate "Ready" }}'
-        problems: '{{ toJson $s.problems }}'
+        engine: {{ toJson $s.engine }}
+        desired: {{ toJson $s.desired }}
+        intermediate: {{ toJson $s.inter }}
+        channel: {{ toJson $s.channel }}
+        pools: {{ toJson $s.pools }}
+        force-upgrade: {{ toJson (toString $s.forceUpgrade) }}
+        force-two-stage: {{ toJson (toString $s.forceTwoStage) }}
+        monitor-timeout: {{ toJson $s.timeout }}
+        upstream: {{ toJson $s.upstream }}
+        acknowledge-version-gates: {{ toJson $s.ackGates }}
+        capi-namespace: {{ toJson $s.capiNs }}
+        capi-cluster-name: {{ toJson $s.capiName }}
+        wave: {{ toJson (toString $s.wave) }}
+        wave-group: {{ toJson $s.waveGroup }}
+        planId: {{ toJson $s.planId }}
+        state: {{ toJson $pstate }}
+        reason: {{ toJson $reason }}
+        since: {{ toJson $since }}
+        go: {{ toJson (toString (eq $pstate "Ready")) }}
+        problems: {{ toJson (toJson $s.problems) }}
   {{- end }}
 
   {{/* ##  Plans of clusters that are no longer opted in are removed ## */}}

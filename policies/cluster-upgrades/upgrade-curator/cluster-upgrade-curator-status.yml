@@ -62,7 +62,7 @@ object-templates-raw: |
         namespace: '{{ $name }}'
       spec:
         upgrade:
-          upgradeType: '{{ $exType }}'
+          upgradeType: {{ toJson $exType }}
     {{- end }}
 
     {{/* ##  The ControlPlane stage has waited more than 10 minutes for the pools policy, the curator is only started once the pools are held ## */}}
@@ -85,7 +85,7 @@ object-templates-raw: |
       apiVersion: policy.open-cluster-management.io/v1
       kind: Policy
       metadata:
-        name: '{{ default "cluster-upgrade-pools" $poolsPolicy }}'
+        name: {{ toJson (default "cluster-upgrade-pools" $poolsPolicy) }}
         namespace: '{{ $name }}'
       status:
         compliant: Compliant
