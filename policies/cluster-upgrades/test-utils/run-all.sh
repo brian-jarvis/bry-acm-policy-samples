@@ -24,6 +24,12 @@ python3 stall.py || rc=1
 echo "== orphans: opt-out cleanup, pool release and the safety-net alert"
 python3 orphan.py || rc=1
 
+echo "== replicated pools policy lookup: exact name, decoys ignored"
+python3 lookup.py || rc=1
+
+echo "== foreign ClusterCurator: blocked, adopted and reported"
+python3 foreign.py || rc=1
+
 echo "== spoke pool templates"
 python3 poolt.py || rc=1
 python3 pstat.py

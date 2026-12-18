@@ -8,8 +8,9 @@ rules:
       - ""
     resources:
       - configmaps
+    resourceNames:
+      - cluster-upgrade-stage
     verbs:
       - get
       - watch
       - list
-

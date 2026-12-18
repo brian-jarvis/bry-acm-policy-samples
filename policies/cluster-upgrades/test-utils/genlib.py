@@ -26,9 +26,9 @@ def A(**k):
 def cm(ns, stage, desired, since, pools="worker", channel=""):
     return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cluster-upgrade-stage","namespace":ns,"labels":{P+"managed-by":"cluster-upgrade"}},
             "data":{"stage":stage,"desired":desired,"since":since,"pools":pools,"channel":channel}}
-def pol(ns, compliant="Compliant"):
+def pol(ns, compliant="Compliant", root="bry-tam-policies-dev"):
     return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",
-            "metadata":{"name":"bry-tam-policies-prod.cluster-upgrade-pools","namespace":ns},"status":{"compliant":compliant}}
+            "metadata":{"name":root+".cluster-upgrade-pools","namespace":ns},"spec":{"policy-templates":[{"objectDefinition":{"apiVersion":"policy.open-cluster-management.io/v1","kind":"ConfigurationPolicy","metadata":{"name":"cluster-upgrade-pools-hold"}}}]},"status":{"compliant":compliant}}
 def hosted(name, ns="clusters", up=None, hist=None):
     hc={"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":name,"namespace":ns}}
     if up: hc["status"]={"conditions":[{"type":"ClusterVersionUpgradeable","status":up,"reason":"X","message":"cco"}],"version":{"history":[{"state":hist or "Completed","version":"x"}]}}

@@ -96,7 +96,7 @@ Notes:
 
 ## Harness Scenarios
 
-139 fixture scenarios live in the harness (`gen.py`). Behaviours covered:
+152 fixture scenarios live in the harness (`gen.py`). Behaviours covered:
 
 | Area | Scenarios | What is checked |
 |---|---|---|
@@ -109,6 +109,8 @@ Notes:
 | Channel and offered gate | `chan`, `chan2`, `g-*` | Channel set first, curator not created until the target is offered, `force-upgrade` skips the gate, EUS exempt |
 | Hosted | `hosted`, `h-*`, `h-eus-*` | Hosted curator namespace and pools, EUS hop 1, hop 2, NodePools, legacy intermediate curator reset |
 | Upgradeable pre-flight | `hu-false`, `hu-true`, `hu-running`, `hu-z`, `hu-partial`, `sa-A-stuck*`, `pstat.py` | Hosted curator not created while `ClusterVersionUpgradeable` is False; standalone check via stage ConfigMap; the spoke expectation is emitted only for `Upgradeable=False` in the `ControlPlane` stage while the cluster is not progressing |
+| Replicated pools policy lookup | `sa-A-decoy`, `sa-A-decoy-real`, `sa-A-decoy-stuck`, `sa-A-dual`, `sa-A-dual-ok`, `lookup.py` | The engines identify the replicated policy in the cluster namespace by its name suffix `.cluster-upgrade-pools` and by holding the ConfigurationPolicy `cluster-upgrade-pools-hold`, whatever environment (root namespace) it comes from and without labels; a same-named policy with other content is ignored, every matching policy must be Compliant (harness only) |
+| Foreign ClusterCurator | `foreign-*`, `foreign.py` | A curator not created by the policy that carries other work (install, other spec keys, running job) is not adopted, changed or deleted, no stage ConfigMap is published, the progress message names it and the status policy is NonCompliant; empty and `upgrade` only curators are adopted (harness only) |
 | Stale `upgradeType` | `stale.py` (stale curator not ours, ours and running, no `upgradeType`, minor two-stage, done at target) | A standalone curator with `upgradeType` set and no job running emits no curator, keeps the stage at `Channel` so pools are not paused, puts the reason in the progress `message` and makes `cluster-upgrade-curator-status` emit a `mustnothave`; a running or finished-at-target curator is left alone |
 | Stalled stages | `stall.py` (standalone, hosted and ROSA with a hold or a closed window after the control plane stage, hosted and ROSA EUS hop boundary, running stage, never started) | Engines report `stalled`, `stalledSince` and `stalledPools` whatever the plan state is; a running stage or an upgrade that never started is not stalled; `stalledSince` is kept across evaluations; the planner-status alert is absent at 299 s, present at 300 s and also fires for a `Held` plan. Not tested live |
 | Orphans (opt-out) | `orphan.py` (standalone ControlPlane with and without a running job, `done`, `Channel`, stage-only, plan returning in the grace period, hosted, ROSA, cluster with a plan) | Nothing happens before 600 s; after that the pools are released through a `NodePools` stage and the progress ConfigMap is removed; a running job delays the release and the planner-status alert fires at 3600 s; the released stage ConfigMap is removed after 86400 s; hosted and ROSA only lose the progress ConfigMap. Not tested live |
@@ -154,6 +156,9 @@ Notes:
 | Disconnected clusters | Not tested |
 | Any ACM or MCE version other than 5.0 | Not tested; the Version Support table in the overview comes from reading release branch source only |
 | Migration from the old `cluster-upgrade` policy names | Not tested; the old policies, PolicySet and PlacementBinding must be removed |
+| Hub ServiceAccount `ClusterRole` limited to ConfigMap `cluster-upgrade-stage` (`resourceNames`, `get`, `list`, `watch`) | Not run. The dependency watches client implements a lookup by name as a list and watch with a `metadata.name` field selector, read from the source (v0.10.2). To check on a recreated lab hub with `oc auth can-i --as=system:serviceaccount:bry-tam-policies:cluster-upgrade-hub-serviceaccount`: configmaps `cluster-upgrade-stage` in a cluster namespace allowed, other ConfigMaps and Secrets denied, then confirm the `cluster-upgrade-pools` policy still evaluates |
+| Replicated pools policy found by name suffix and `spec.policy-templates` content, with the hub policies (prod) and the pools policy (dev) from different environments and `copyPolicyMetadata: false` | Not run live. Name format `<root namespace>.cluster-upgrade-pools`, the label stripping and the unchanged `spec` are read from `governance-policy-propagator` source (`replication.go`); the generated policy template names were checked with the PolicyGenerator. Check on a recreated lab with `oc get policy -n <cluster> -o yaml`: the replicated pools policy must list `cluster-upgrade-pools-hold` in `spec.policy-templates` |
+| Foreign ClusterCurator on a live hub | Not run |
 | Many clusters in one wave | Not tested; no concurrency cap exists by design |
 
 ## Known Issues Observed

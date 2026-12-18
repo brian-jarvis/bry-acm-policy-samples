@@ -103,6 +103,19 @@ object-templates-raw: |
     {{/* ##  field, so the upgrade is blocked until the user reviews the curator and deletes it. A running curator is left alone. ## */}}
     {{- $staleType := and (not $hosted) (ne $exType "") (not $ccRunning) }}
 
+    {{/* ##  A curator that was not created by these policies and does something else (install, scale, import, another desiredCuration, a running job) ## */}}
+    {{/* ##  is never touched, adopting it would overwrite its spec. The upgrade is not started and the curator is not deleted, it may be an install hook. ## */}}
+    {{/* ##  An empty curator, or one with only an upgrade block, is adopted. cluster-upgrade-curator-status expects the managed-by label to report it. ## */}}
+    {{- $ccSpec := dig "spec" (dict) $cc }}
+    {{- $ccCuration := dig "desiredCuration" "" $ccSpec }}
+    {{- $otherKeys := list }}
+    {{- range $k := (sortAlpha (keys $ccSpec)) }}
+      {{- if not (has $k (list "desiredCuration" "upgrade" "curatorJob")) }}
+        {{- $otherKeys = append $otherKeys $k }}
+      {{- end }}
+    {{- end }}
+    {{- $foreign := and (not (empty $cc)) (not $terminating) (not $ours) (or (and (ne $ccCuration "") (ne $ccCuration "upgrade")) (ne (len $otherKeys) 0) $ccRunning) }}
+
     {{/* ##  Standalone clusters keep the stage in a ConfigMap on the hub that the cluster-upgrade-pools policy reads to ## */}}
     {{/* ##  pause and release the node pools. The curator only does the control plane, so this works on every MCE version. ## */}}
     {{- $cm := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage") }}
@@ -112,14 +125,29 @@ object-templates-raw: |
     {{- $cmCurrent := and (not $hosted) (eq $cmDesired $desired) }}
 
     {{/* ##  The replicated cluster-upgrade-pools policy is Compliant when the pools match the published stage ## */}}
-    {{- $poolsCompliant := false }}
+    {{/* ##  The root policy namespace is not known here: the pools policy may come from another environment than this hub policy, and ## */}}
+    {{/* ##  custom labels are not copied to the replicated policy (copyPolicyMetadata: false). The replicated policy is named ## */}}
+    {{/* ##  <root namespace>.cluster-upgrade-pools and is identified by its content: it holds the ConfigurationPolicy cluster-upgrade-pools-hold. ## */}}
+    {{/* ##  Every such policy must exist and be Compliant. ## */}}
+    {{- $poolsFound := 0 }}
+    {{- $poolsBad := 0 }}
     {{- if not $hosted }}
       {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
-        {{- if and (hasSuffix ".cluster-upgrade-pools" $pol.metadata.name) (eq (dig "status" "compliant" "" $pol) "Compliant") }}
-          {{- $poolsCompliant = true }}
+        {{- $isPools := false }}
+        {{- range $t := (dig "spec" "policy-templates" (list) $pol) }}
+          {{- if eq (dig "objectDefinition" "metadata" "name" "" $t) "cluster-upgrade-pools-hold" }}
+            {{- $isPools = true }}
+          {{- end }}
+        {{- end }}
+        {{- if and $isPools (hasSuffix ".cluster-upgrade-pools" $pol.metadata.name) }}
+          {{- $poolsFound = add1 $poolsFound }}
+          {{- if ne (dig "status" "compliant" "" $pol) "Compliant" }}
+            {{- $poolsBad = add1 $poolsBad }}
+          {{- end }}
         {{- end }}
       {{- end }}
     {{- end }}
+    {{- $poolsCompliant := and (gt $poolsFound 0) (eq $poolsBad 0) }}
 
     {{/* ##  Minor changes and EUS are two-stage. After the control plane reaches the target the version no longer ## */}}
     {{/* ##  shows a minor change, so the published stage (standalone) or a curator running ControlPlane (hosted) keeps it two-stage. ## */}}
@@ -131,7 +159,7 @@ object-templates-raw: |
     {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
     {{- $chanReady := or (eq $channel "") (eq $channel $curChannel) }}
     {{- $offered := has $desired (dig "availableUpdates" (list) $ocp) }}
-    {{- $gateOpen := and (not $staleType) (or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered))) }}
+    {{- $gateOpen := and (not $staleType) (not $foreign) (or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered))) }}
 
     {{- $done := false }}
     {{- if $cpDone }}
@@ -268,6 +296,8 @@ object-templates-raw: |
       {{- $phase = "Done" }}
     {{- else if and $ours $ccFailed (not $ccRunning) (eq $exDesired $curatorDesired) }}
       {{- $phase = "Failed" }}
+    {{- else if $foreign }}
+      {{- $phase = "Idle" }}
     {{- else if or $ccRunning (and $cmCurrent (has $cmStage (list "Channel" "ControlPlane" "NodePools"))) (and $ours (eq $exDesired $curatorDesired)) }}
       {{- $phase = "InProgress" }}
     {{- end }}
@@ -296,6 +326,18 @@ object-templates-raw: |
     {{- $message := "" }}
     {{- if eq $phase "Failed" }}
       {{- $message = printf "ClusterCurator %s/%s job failed, see its status conditions and the curator job logs" $ccNs $name }}
+    {{- else if and $foreign (not $done) }}
+      {{- $why := list }}
+      {{- if and (ne $ccCuration "") (ne $ccCuration "upgrade") }}
+        {{- $why = append $why (printf "desiredCuration %s" $ccCuration) }}
+      {{- end }}
+      {{- if $otherKeys }}
+        {{- $why = append $why (printf "spec fields %s" (join "," $otherKeys)) }}
+      {{- end }}
+      {{- if $ccRunning }}
+        {{- $why = append $why "a job is running" }}
+      {{- end }}
+      {{- $message = printf "ClusterCurator %s/%s exists and was not created by cluster-upgrade (%s). The upgrade is not started and the curator is not changed, review it and delete it when it is no longer needed" $ccNs $name (join ", " $why) }}
     {{- else if and $staleType (not $done) }}
       {{- $message = printf "ClusterCurator %s/%s has upgradeType %s set, left by an older version of these policies or another tool. The upgrade is blocked until it is reviewed and the curator is deleted, the next evaluation then creates a new one" $ccNs $name $exType }}
     {{- else if $blockedUpgradeable }}
@@ -332,7 +374,7 @@ object-templates-raw: |
         message: {{ toJson $message }}
         since: '{{ $progSince }}'
 
-    {{- $go := and $planGo (not $terminating) }}
+    {{- $go := and $planGo (not $terminating) (not $foreign) }}
     {{- if or (and $go (has $publish (list "Channel" "ControlPlane" "NodePools"))) (eq $publish "done") }}
 
   - complianceType: musthave

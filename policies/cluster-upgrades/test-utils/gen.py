@@ -18,6 +18,10 @@ def cc(name, ns, utype, desired, inter="", job=None, ours=True, cond=None):
     st={"conditions":[{"type":"clustercurator-job","status":"True" if cond!="run" else "False","reason":{"fin":"Job_has_finished","fail":"Job_failed","run":"Job_has_finished"}[cond]}]} if cond else {}
     return {"status":st,"apiVersion":"cluster.open-cluster-management.io/v1beta1","kind":"ClusterCurator",
             "metadata":{"name":name,"namespace":ns,"labels":{P+"managed-by":"cluster-upgrade"} if ours else {}},"spec":spec}
+def fcc(name, ns, spec, cond=None, ours=False):
+    st={"conditions":[{"type":"clustercurator-job","status":"False" if cond=="run" else "True","reason":"Job_has_finished"}]} if cond else {}
+    return {"status":st,"apiVersion":"cluster.open-cluster-management.io/v1beta1","kind":"ClusterCurator",
+            "metadata":{"name":name,"namespace":ns,"labels":{P+"managed-by":"cluster-upgrade"} if ours else {}},"spec":spec}
 def job(ns,name,**st):
     return {"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":ns},"status":st}
 W = {"window-start":"2026-11-30T00:00:00Z","window-end":"2026-12-02T00:00:00Z"}
@@ -26,9 +30,12 @@ def A(**k):
 def cm(ns, stage, desired, since, pools="worker", channel=""):
     return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cluster-upgrade-stage","namespace":ns},
             "data":{"stage":stage,"desired":desired,"since":since,"pools":pools,"channel":channel}}
-def pol(ns, compliant="Compliant"):
+def pol(ns, compliant="Compliant", root="bry-tam-policies-dev"):
     return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",
-            "metadata":{"name":"bry-tam-policies-prod.cluster-upgrade-pools","namespace":ns},"status":{"compliant":compliant}}
+            "metadata":{"name":root+".cluster-upgrade-pools","namespace":ns},"spec":{"policy-templates":[{"objectDefinition":{"apiVersion":"policy.open-cluster-management.io/v1","kind":"ConfigurationPolicy","metadata":{"name":"cluster-upgrade-pools-hold"}}}]},"status":{"compliant":compliant}}
+def decoy(ns, compliant="Compliant", root="other-policies"):
+    return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",
+            "metadata":{"name":root+".cluster-upgrade-pools","namespace":ns},"spec":{"policy-templates":[{"objectDefinition":{"apiVersion":"policy.open-cluster-management.io/v1","kind":"ConfigurationPolicy","metadata":{"name":"something-else"}}}]},"status":{"compliant":compliant}}
 def hosted(name, ns="clusters", up=None, hist=None):
     hc={"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":name,"namespace":ns}}
     if up: hc["status"]={"conditions":[{"type":"ClusterVersionUpgradeable","status":up,"reason":"X","message":"cco"}],"version":{"history":[{"state":hist or "Completed","version":"x"}]}}
@@ -169,6 +176,14 @@ if sc=="sa-A-ready":
     items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(pol("m1"))
 if sc=="sa-A-nopol":
     items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(pol("m1","NonCompliant"))
+if sc=="sa-A-decoy":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(decoy("m1"))
+if sc=="sa-A-dual":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(pol("m1")); items.append(pol("m1","NonCompliant",root="bry-tam-policies-prod"))
+if sc=="sa-A-dual-ok":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(pol("m1")); items.append(pol("m1",root="bry-tam-policies-prod"))
+if sc=="sa-A-decoy-real":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",OLD)); items.append(pol("m1")); items.append(decoy("m1","NonCompliant"))
 if sc=="sa-eus-A-ready":
     items += mc("e1","4.20.45",A(**EUS)); items.append(cm("e1","ControlPlane","4.22.30",OLD,"worker,infra","eus-4.22")); items.append(pol("e1"))
 if sc=="bry-typo":
@@ -247,6 +262,22 @@ if sc=="sa-st-overdue":
 if sc=="sa-wave":
     items += mc("w1","4.20.45",A(**{**MIN,"wave":"1"}))
     items += mc("w2","4.20.45",A(**{**MIN,"wave":"2"}))
+if sc=="foreign-install":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{"desiredCuration":"install","install":{"towerAuthSecret":"x"}}))
+if sc=="foreign-other-keys":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{"install":{"towerAuthSecret":"x"}}))
+if sc=="foreign-empty":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{}))
+if sc=="foreign-upgrade-only":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{"desiredCuration":"upgrade","upgrade":{"desiredUpdate":"4.20.40"}},cond="fin"))
+if sc=="foreign-running":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{"desiredCuration":"upgrade","upgrade":{"desiredUpdate":"4.21.12"},"curatorJob":"j1"},cond="run"))
+if sc=="foreign-ours-install":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(fcc("m1","m1",{"desiredCuration":"install"},ours=True))
+if sc=="foreign-hosted":
+    items += mc("h1","4.20.45",A(**MIN)); items += hosted("h1"); items.append(fcc("h1","clusters",{"desiredCuration":"install","install":{"towerAuthSecret":"x"}}))
+if sc=="foreign-hosted-empty":
+    items += mc("h1","4.20.45",A(**MIN)); items += hosted("h1"); items.append(fcc("h1","clusters",{}))
 if sc=="h-A":
     items += mc("h1","4.20.45",A(**MIN)); items += hosted("h1")
 if sc=="h-B":
@@ -305,6 +336,8 @@ if sc=="g-hosted":
 STUCK="2026-11-30T23:00:00Z"
 if sc=="sa-A-stuck":
     items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",STUCK)); items.append(pol("m1","NonCompliant"))
+if sc=="sa-A-decoy-stuck":
+    items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",STUCK)); items.append(pol("m1","NonCompliant")); items.append(decoy("m1"))
 if sc=="sa-A-stuck-ok":
     items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",STUCK)); items.append(pol("m1"))
 if sc=="sa-A-stuck-young":

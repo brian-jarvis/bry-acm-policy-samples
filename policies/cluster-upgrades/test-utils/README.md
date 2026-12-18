@@ -25,13 +25,15 @@
 | File | Purpose |
 |---|---|
 | `main.go`, `go.mod`, `go.sum` | The renderer. Takes a template, a fixture file and a `now`, prints the rendered objects and checks the output is valid YAML |
-| `gen.py` | Fixture generator, about 139 named scenarios (planner, curator, hosted, ROSA HCP, status policies) |
+| `gen.py` | Fixture generator, about 152 named scenarios (planner, curator, hosted, ROSA HCP, status policies) |
 | `genlib.py` | The fixture helpers from `gen.py` as a library, used by `stale.py` |
 | `chain.py` | Runs the planner, feeds the plan to the engines and iterates progress ConfigMaps, like the controller loop |
 | `chainst.py` | Runs the status policies on top of a `chain.py` scenario |
 | `smoke.py` | Runs every `gen.py` scenario through `chain.py` and fails on any render or YAML error |
 | `parity.py`, `old/`, `scenarios.txt` | Checks the planner plus curator engine render the same objects as the previous combined policy. `old/` is a frozen copy of that policy |
 | `poolt.py`, `pstat.py` | Spoke templates for the pool pause and the pool status, with `master`, `worker`, `infra` and `gpu` pools |
+| `lookup.py` | The replicated pools policy lookup: asserts the curator and status engines identify the policy by its name suffix and by holding the ConfigurationPolicy `cluster-upgrade-pools-hold`, without labels. The fixture pools policy comes from `bry-tam-policies-dev` while the hub policies are in the prod namespace. Asserts that a policy of the same name with other content is ignored (`sa-A-decoy*`) and that two pools policies must all be Compliant (`sa-A-dual*`) |
+| `foreign.py` | A ClusterCurator the policy did not create (`foreign-*`): install, other spec keys, running job, hosted; asserts it is not adopted, not changed, not deleted, that no stage ConfigMap is published, that the progress message names it and that the status policy reports it. Empty and `upgrade` only curators are still adopted |
 | `stale.py` | A stale `upgradeType` on an existing ClusterCurator |
 | `badinput.py` | Quotes, newlines and invalid values in annotations, provider messages with quotes and invalid global controls. Asserts that the bad cluster is `Invalid` or paused, the rest keeps working and the status policies render |
 | `stall.py` | Stage boundaries (control plane to node pools, EUS hop 1 to hop 2) with a held plan or a closed window. Asserts the engines report `stalled`, that a running stage is never stalled, and the planner-status alert at 299 s and 300 s |

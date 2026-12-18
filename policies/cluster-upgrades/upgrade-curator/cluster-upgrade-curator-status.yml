@@ -38,12 +38,14 @@ object-templates-raw: |
     {{/* ##  A standalone curator that still has upgradeType set blocks the upgrade, see the progress ConfigMap message. ## */}}
     {{/* ##  The expectation is that no such curator exists, so the user can review it and delete it. A running curator is skipped. ## */}}
     {{- $isHosted := false }}
+    {{- $ccNs := $name }}
     {{- range $hc := $hostedClusters }}
       {{- if eq $hc.metadata.name $name }}
         {{- $isHosted = true }}
+        {{- $ccNs = $hc.metadata.namespace }}
       {{- end }}
     {{- end }}
-    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $name $name }}
+    {{- $cc := lookup "cluster.open-cluster-management.io/v1beta1" "ClusterCurator" $ccNs $name }}
     {{- $exType := dig "spec" "upgrade" "upgradeType" "" $cc }}
     {{- $ccRunning := ne (dig "spec" "curatorJob" "" $cc) "" }}
     {{- range $c := (dig "status" "conditions" (list) $cc) }}
@@ -51,7 +53,33 @@ object-templates-raw: |
         {{- $ccRunning = true }}
       {{- end }}
     {{- end }}
-    {{- if and (eq (dig "state" "" $d) "Ready") (not $isHosted) (ne $exType "") (not $ccRunning) }}
+    {{/* ##  A curator that was not created by cluster-upgrade and does something else (install, another desiredCuration, other spec fields, a running job) ## */}}
+    {{/* ##  blocks the upgrade, see the progress ConfigMap message. It is never deleted by the policies, the expectation is only that it carries the managed-by label. ## */}}
+    {{- $ccSpec := dig "spec" (dict) $cc }}
+    {{- $ccCuration := dig "desiredCuration" "" $ccSpec }}
+    {{- $otherKeys := list }}
+    {{- range $k := (sortAlpha (keys $ccSpec)) }}
+      {{- if not (has $k (list "desiredCuration" "upgrade" "curatorJob")) }}
+        {{- $otherKeys = append $otherKeys $k }}
+      {{- end }}
+    {{- end }}
+    {{- $ours := eq (dig "metadata" "labels" "cluster-upgrade.bry-tam.io/managed-by" "" $cc) "cluster-upgrade" }}
+    {{- $terminating := ne (dig "metadata" "deletionTimestamp" "" $cc) "" }}
+    {{- $foreign := and (not (empty $cc)) (not $terminating) (not $ours) (or (and (ne $ccCuration "") (ne $ccCuration "upgrade")) (ne (len $otherKeys) 0) $ccRunning) }}
+    {{- if and (eq (dig "state" "" $d) "Ready") $foreign }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: cluster.open-cluster-management.io/v1beta1
+      kind: ClusterCurator
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $ccNs }}'
+        labels:
+          cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
+    {{- end }}
+
+    {{- if and (eq (dig "state" "" $d) "Ready") (not $isHosted) (not $foreign) (ne $exType "") (not $ccRunning) }}
 
   - complianceType: mustnothave
     objectDefinition:
@@ -70,14 +98,30 @@ object-templates-raw: |
     {{- if and (eq (dig "stage" "" $cm) "ControlPlane") (eq (dig "desired" "" $cm) $desired) }}
       {{- $cmSince := toDate $layout (dig "since" "" $cm) }}
       {{- if and (not $cmSince.IsZero) (gt (int ((now).Sub $cmSince).Seconds) 600) }}
+        {{/* ##  The replicated policy is named <root namespace>.cluster-upgrade-pools, the root namespace depends on the environment of the cluster. ## */}}
+        {{/* ##  It is identified by its content (the ConfigurationPolicy cluster-upgrade-pools-hold), like in cluster-curator.yml, ## */}}
+        {{/* ##  because custom labels are not copied to replicated policies (copyPolicyMetadata: false). ## */}}
         {{- $poolsPolicy := "" }}
-        {{- $poolsCompliant := false }}
+        {{- $poolsFound := 0 }}
+        {{- $poolsBad := 0 }}
         {{- range $pol := (lookup "policy.open-cluster-management.io/v1" "Policy" $name "").items }}
-          {{- if hasSuffix ".cluster-upgrade-pools" $pol.metadata.name }}
-            {{- $poolsPolicy = $pol.metadata.name }}
-            {{- $poolsCompliant = eq (dig "status" "compliant" "" $pol) "Compliant" }}
+          {{- $isPools := false }}
+          {{- range $t := (dig "spec" "policy-templates" (list) $pol) }}
+            {{- if eq (dig "objectDefinition" "metadata" "name" "" $t) "cluster-upgrade-pools-hold" }}
+              {{- $isPools = true }}
+            {{- end }}
+          {{- end }}
+          {{- if and $isPools (hasSuffix ".cluster-upgrade-pools" $pol.metadata.name) }}
+            {{- $poolsFound = add1 $poolsFound }}
+            {{- if ne (dig "status" "compliant" "" $pol) "Compliant" }}
+              {{- $poolsBad = add1 $poolsBad }}
+              {{- if eq $poolsPolicy "" }}
+                {{- $poolsPolicy = $pol.metadata.name }}
+              {{- end }}
+            {{- end }}
           {{- end }}
         {{- end }}
+        {{- $poolsCompliant := and (gt $poolsFound 0) (eq $poolsBad 0) }}
         {{- if not $poolsCompliant }}
 
   - complianceType: musthave
