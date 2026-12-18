@@ -38,12 +38,14 @@
 | `badinput.py` | Quotes, newlines and invalid values in annotations, provider messages with quotes and invalid global controls. Asserts that the bad cluster is `Invalid` or paused, the rest keeps working and the status policies render |
 | `stall.py` | Stage boundaries (control plane to node pools, EUS hop 1 to hop 2) with a held plan or a closed window. Asserts the engines report `stalled`, that a running stage is never stalled, and the planner-status alert at 299 s and 300 s |
 | `orphan.py` | Clusters without a plan: grace periods (600 s, 3600 s alert, 86400 s stage removal), pool release through the `NodePools` stage, running job wait, plan returning, hosted and ROSA. Asserts the world after each step |
+| `done.py` | Done semantics (`done-sa-*`, `done-h-*`, `done-r-*`): a standalone cluster at the desired version with older progress and no stage ConfigMap is Done and does not block the next wave, a stage ConfigMap keeps it not done; hosted is Done when every NodePool is at target and no job runs; ROSA is Done when everything is at target and the other plan progress is not InProgress |
+| `major.py` | The major upgrade source minors (`major` scenario, `a1` to `a13`): 4.22 and 4.23 to 5.0 are accepted, 4.21, 4.20, 4.24 to 5.0 and 4.22 or 4.23 to 5.1 are invalid with a `desired-version` problem |
 | `keys.py` | Asserts the annotation keys the planner reads, the status policy key lists and the README tables match |
 | `common.py` | Paths shared by the scripts |
 | `render.sh`, `build.sh`, `run-all.sh` | Entry points |
 
 ##  Limits
 
-  - `smoke.py`, `parity.py`, `badinput.py`, `stall.py`, `orphan.py`, `keys.py` and `poolt.py` assert; `pstat.py` and `stale.py` print results that have to be read, they do not fail on a wrong result yet.
+  - `smoke.py`, `parity.py`, `badinput.py`, `stall.py`, `orphan.py`, `done.py`, `major.py`, `keys.py` and `poolt.py` assert; `pstat.py` and `stale.py` print results that have to be read, they do not fail on a wrong result yet.
   - The hub-template functions (`{{hub ... hub}}`) are replaced with fixed values by the scripts, they are not rendered by the harness.
   - `chain.py` approximates the controllers, it does not model evaluation delays.

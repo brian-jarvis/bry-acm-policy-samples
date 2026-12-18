@@ -169,7 +169,9 @@ object-templates-raw: |
 
     {{/* ##  The pool upgrading condition is set on every reconcile and can still read False right after spec.version changed, ## */}}
     {{/* ##  so the pools stage has to be at least three minutes old before no running upgrade counts as finished. ## */}}
-    {{- $poolsSettled := or (and $progPlan (eq $progPhase "Done")) (and $progPlan (eq $progStage "Pools") (ge $progAge 180)) }}
+    {{/* ##  Progress of another plan that is not in flight means this engine never requested a pool upgrade for this plan, so pools that are ## */}}
+    {{/* ##  already at the target (checked by $poolsDone) are settled. Progress of another plan that is InProgress keeps the cluster not done. ## */}}
+    {{- $poolsSettled := or (and $progPlan (eq $progPhase "Done")) (and $progPlan (eq $progStage "Pools") (ge $progAge 180)) (and (not $progPlan) (ne $progPhase "InProgress")) }}
     {{- $poolsDone := and $cpDone (not $poolsBehind) (not $poolsUpgrading) (empty $poolsMissing) $poolsSettled }}
     {{- $done := or $poolsDone (and $cpDone (empty $pools) $mapped) }}
 

@@ -36,12 +36,12 @@ def pol(ns, compliant="Compliant", root="bry-tam-policies-dev"):
 def decoy(ns, compliant="Compliant", root="other-policies"):
     return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",
             "metadata":{"name":root+".cluster-upgrade-pools","namespace":ns},"spec":{"policy-templates":[{"objectDefinition":{"apiVersion":"policy.open-cluster-management.io/v1","kind":"ConfigurationPolicy","metadata":{"name":"something-else"}}}]},"status":{"compliant":compliant}}
-def hosted(name, ns="clusters", up=None, hist=None):
+def hosted(name, ns="clusters", up=None, hist=None, npver=None):
     hc={"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":name,"namespace":ns}}
     if up: hc["status"]={"conditions":[{"type":"ClusterVersionUpgradeable","status":up,"reason":"X","message":"cco"}],"version":{"history":[{"state":hist or "Completed","version":"x"}]}}
     return [{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"hostedclusters.hypershift.openshift.io"}},
             hc,
-            {"apiVersion":"hypershift.openshift.io/v1beta1","kind":"NodePool","metadata":{"name":name+"-np","namespace":ns},"spec":{"clusterName":name}}]
+            {"apiVersion":"hypershift.openshift.io/v1beta1","kind":"NodePool","metadata":{"name":name+"-np","namespace":ns},"spec":{"clusterName":name}, **({"status":{"version":npver}} if npver else {})}]
 
 def capicrds():
     return [{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"rosacontrolplanes.controlplane.cluster.x-k8s.io"}},
@@ -209,6 +209,9 @@ if sc=="major":
     items += mc("a8","5.0.1",A(**{"desired-version":"5.0.4","channel":"stable-5.0"}))
     items += mc("a9","5.0.1",A(**{"desired-version":"5.1.2","channel":"stable-5.1"}))
     items += mc("a10","4.22.5",A(**{"desired-version":"4.22.9"}))
+    items += mc("a11","4.23.1",A(**{"desired-version":"5.0.1","channel":"stable-5.0"}))
+    items += mc("a12","4.23.1",A(**{"desired-version":"5.1.0","channel":"stable-5.1"}))
+    items += mc("a13","4.24.1",A(**{"desired-version":"5.0.1","channel":"stable-5.0"}))
 
 if sc=="minor-ok":
     items += mc("m1","4.20.27",A(**{"desired-version":"4.21.5","channel":"stable-4.21"}))
@@ -349,6 +352,28 @@ _mcs={i["metadata"]["name"]:i for i in items if i.get("kind")=="ManagedCluster"}
 def prog(ns, plan, phase="Done", failed="false"):
     return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cluster-upgrade-progress","namespace":ns,"labels":{P+"kind":"progress"}},
             "data":{"observedPlan":plan,"phase":phase,"failed":failed,"stage":"single","engine":"curator"}}
+N="ns-r1"
+CLOSED={"window-start":"2026-12-05T00:00:00Z","window-end":"2026-12-06T00:00:00Z"}
+FT={"force-two-stage":"true"}
+if sc=="done-sa-stale":
+    items += mc("m1","4.21.12",A(**dict(MIN,**FT,**CLOSED))); items.append(prog("m1","oldplan0000"))
+    items += mc("m2","4.20.45",A(**dict(MIN,wave="2")))
+if sc=="done-sa-stage":
+    items += mc("m1","4.21.12",A(**dict(MIN,**FT,**CLOSED))); items.append(prog("m1","oldplan0000")); items.append(cm("m1","ControlPlane","4.21.12",STUCK))
+    items += mc("m2","4.20.45",A(**dict(MIN,wave="2")))
+if sc=="done-h-pools":
+    items += mc("h1","4.21.12",A(**dict(MIN,**FT))); items += hosted("h1",npver="4.21.12"); items.append(prog("h1","oldplan0000"))
+if sc=="done-h-behind":
+    items += mc("h1","4.21.12",A(**dict(MIN,**FT))); items += hosted("h1",npver="4.20.45"); items.append(prog("h1","oldplan0000"))
+if sc=="done-h-running":
+    items += mc("h1","4.21.12",A(**dict(MIN,**FT))); items += hosted("h1",npver="4.21.12"); items.append(prog("h1","oldplan0000","InProgress"))
+    items.append(cc("h1","clusters","ControlPlane","4.21.12",cond="run"))
+if sc=="done-r-stale":
+    items += capi("r1","4.22.3",{"desired-version":"4.22.3"},rosa("r1",N,"4.22.3","4.22.3"),[rpool("p1",N,"r1","4.22.3")]); items.append(prog("r1","oldplan0000"))
+if sc=="done-r-inflight":
+    items += capi("r1","4.22.3",{"desired-version":"4.22.3"},rosa("r1",N,"4.22.3","4.22.3"),[rpool("p1",N,"r1","4.22.3")]); items.append(prog("r1","oldplan0000","InProgress"))
+if sc=="done-r-behind":
+    items += capi("r1","4.22.3",{"desired-version":"4.22.3"},rosa("r1",N,"4.22.3","4.22.3"),[rpool("p1",N,"r1","4.20.10")]); items.append(prog("r1","oldplan0000"))
 if sc=="pl-stale":
     items += mc("w1","4.20.46",A(**{"desired-version":"4.20.46","wave":"1"})); items.append(prog("w1","oldplan0000"))
     items += mc("w2","4.20.45",A(**{"desired-version":"4.20.46","wave":"2"}))

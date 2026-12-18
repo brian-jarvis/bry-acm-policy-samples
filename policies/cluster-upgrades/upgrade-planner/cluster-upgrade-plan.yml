@@ -30,6 +30,14 @@ object-templates-raw: |
   {{- end }}
   {{- $globalPaused := or (eq $pausedAnn "true") (ne $hubProblem "") }}
 
+  {{/* ##  Hosted clusters keep their two-stage memory in a curator, not in a stage ConfigMap. Only looked up when the HyperShift CRD exists. ## */}}
+  {{- $hostedNs := dict }}
+  {{- if (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "hostedclusters.hypershift.openshift.io") }}
+    {{- range $hc := (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" "" "").items }}
+      {{- $_ := set $hostedNs $hc.metadata.name $hc.metadata.namespace }}
+    {{- end }}
+  {{- end }}
+
   {{/* ##  Pass 1: read the contract of every opted-in cluster, validate it and work out if the cluster is done. ## */}}
   {{- $state := dict }}
   {{- range $mc := (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" "" (printf "%sautomated=true,local-cluster!=true" $p)).items }}
@@ -183,14 +191,15 @@ object-templates-raw: |
       {{- $cv := semver $curVer }}
       {{- $dv := semver $desired }}
       {{- $minorChange = or (ne $cv.Major $dv.Major) (ne $cv.Minor $dv.Minor) }}
-      {{/* ##  A major upgrade is only supported from the last minor of the current major to the first minor of the next major. ## */}}
+      {{/* ##  A major upgrade is only supported from the last minors of the current major to the first minor of the next major. ## */}}
       {{/* ##  Intermediate versions and EUS are not supported across a major version. ## */}}
-      {{- $lastMinors := dict "4" "22" }}
+      {{/* ##  Edit point: source minors allowed for a major upgrade, per current major. 4.23 is expected to be the last 4.x minor, 5.0 is reachable from 4.22 and 4.23. ## */}}
+      {{- $lastMinors := dict "4" "22,23" }}
       {{- $sameMajor := eq $cv.Major $dv.Major }}
       {{- if and $inter (or (not $sameMajor) (and (regexMatch $semverRe $inter) (ne (semver $inter).Major $cv.Major))) }}
         {{- $_ := set $problems "intermediate-version" "<not supported when the upgrade crosses a major version>" }}
-      {{- else if and (not $sameMajor) (not (and (eq (int $dv.Major) (add (int $cv.Major) 1)) (eq (int $dv.Minor) 0) (eq (toString $cv.Minor) (get $lastMinors (toString $cv.Major))))) }}
-        {{- $_ := set $problems "desired-version" "<a major upgrade is only supported from the last minor of the current major to the first minor of the next major, such as 4.22 to 5.0>" }}
+      {{- else if and (not $sameMajor) (not (and (eq (int $dv.Major) (add (int $cv.Major) 1)) (eq (int $dv.Minor) 0) (has (toString $cv.Minor) (splitList "," (toString (get $lastMinors (toString $cv.Major))))))) }}
+        {{- $_ := set $problems "desired-version" "<a major upgrade is only supported from the last minors of the current major to the first minor of the next major, 4.22 or 4.23 to 5.0>" }}
       {{/* ##  The EUS arithmetic only applies before the intermediate hop, the current minor moves during the upgrade. ## */}}
       {{- else if $inter }}
         {{- if not (hasPrefix "eus-" $channel) }}
@@ -212,11 +221,17 @@ object-templates-raw: |
     {{/* ##  echoes it in its progress, so a Done from an earlier plan is never mistaken for the current plan. ## */}}
     {{- $planId := trunc 12 (sha256sum (join "|" (list $engine $desired $inter $channel (join "," $pools) (toString $forceUpgrade) (toString $forceTwoStage) $timeoutAnn $upstream $ackCsv $capiNs $capiName))) }}
 
-    {{/* ##  Done = the engine reported Done for this plan. Clusters without engine progress fall back to the observed version. ## */}}
+    {{/* ##  Done = the engine reported Done for this plan. A standalone cluster that is at the desired version is also done when its progress is ## */}}
+    {{/* ##  not InProgress or Failed and no stage ConfigMap exists, the stage ConfigMap is the only memory of a control plane that is at the target ## */}}
+    {{/* ##  while its workers are pending. The progress plan id is not compared, the engine rewrites it for the current plan without reporting Done. ## */}}
+    {{/* ##  Hosted and ROSA engines report Done themselves in that case. ## */}}
     {{- $prog := dig "data" (dict) (lookup "v1" "ConfigMap" $name "cluster-upgrade-progress") }}
     {{- $done := false }}
     {{- if $prog }}
       {{- $done = and $valid (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "phase" "" $prog) "Done") }}
+      {{- if and $valid (not $done) (eq $engine "curator") (not (hasKey $hostedNs $name)) $curOk (eq $curVer $desired) (has (dig "phase" "" $prog) (list "Done" "Idle")) (not (lookup "v1" "ConfigMap" $name "cluster-upgrade-stage")) }}
+        {{- $done = true }}
+      {{- end }}
     {{- else }}
       {{- $done = and $valid $curOk (eq $curVer $desired) }}
     {{- end }}

@@ -30,6 +30,12 @@ python3 lookup.py || rc=1
 echo "== foreign ClusterCurator: blocked, adopted and reported"
 python3 foreign.py || rc=1
 
+echo "== major upgrade source minors: 4.22 and 4.23 to 5.0"
+python3 major.py || rc=1
+
+echo "== done semantics: standalone fallback, hosted and ROSA engines report Done themselves"
+python3 done.py || rc=1
+
 echo "== spoke pool templates"
 python3 poolt.py || rc=1
 python3 pstat.py

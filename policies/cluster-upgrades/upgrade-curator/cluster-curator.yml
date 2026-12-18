@@ -154,6 +154,21 @@ object-templates-raw: |
     {{- $twoStage := or $minorChange (ne $inter "") $force (and $cmCurrent (has $cmStage (list "ControlPlane" "NodePools" "done"))) (and $hosted $ours (eq $exDesired $desired) (or (eq $exType "ControlPlane") (eq $exType "NodePools"))) }}
     {{- $cpDone := and $curOk (eq $curVer $desired) }}
 
+    {{/* ##  Hosted: the ClusterCurator is the only memory of a finished ControlPlane stage with NodePools pending. Without it the cluster is done when ## */}}
+    {{/* ##  every NodePool of the cluster already reports the desired version and no job is running, it needs nothing from this policy. ## */}}
+    {{- $npCount := 0 }}
+    {{- $npBehind := 0 }}
+    {{- if $hosted }}
+      {{- range $np := (lookup "hypershift.openshift.io/v1beta1" "NodePool" $ccNs "").items }}
+        {{- if eq $np.spec.clusterName $name }}
+          {{- $npCount = add1 $npCount }}
+          {{- if ne (dig "status" "version" "" $np) $desired }}
+            {{- $npBehind = add1 $npBehind }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+
     {{/* ##  Standalone gate: the channel is set on the cluster first (stage Channel, applied by cluster-upgrade-pools), then the curator waits until ## */}}
     {{/* ##  the target is listed as available, the curator rejects a version that is not offered by the channel yet. ## */}}
     {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
@@ -166,7 +181,7 @@ object-templates-raw: |
       {{- if not $twoStage }}
         {{- $done = true }}
       {{- else if $hosted }}
-        {{- if and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning) }}
+        {{- if or (and $ours (eq $exType "NodePools") (eq $exDesired $desired) $ccFinished (not $ccRunning)) (and (gt $npCount 0) (eq $npBehind 0) (not $ccRunning)) }}
           {{- $done = true }}
         {{- end }}
       {{- else if and $cmCurrent (eq $cmStage "done") }}
