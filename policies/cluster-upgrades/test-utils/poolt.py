@@ -45,11 +45,21 @@ items=[mcpf("worker",8,4,"rendered-worker-"+new_),mcpf("infra",3,3,"rendered-inf
        mcf("rendered-worker-"+old,"2026-12-17T22:04:12Z"),mcf("rendered-worker-"+new_,"2026-12-18T18:32:09Z"),
        mcf("rendered-worker-gpu-"+decoy,"2026-12-19T00:00:00Z"),mcf("rendered-worker-"+"d"*31,"2026-12-19T00:00:00Z"),
        mcf("rendered-infra-"+new_,"2026-12-18T18:32:08Z"),mcf("99-worker-x","2026-12-19T00:00:00Z")]
+A="machineconfiguration.openshift.io/"
+def node(n,cur,des,state="Done"):
+    ann={} if cur is None else {A+"currentConfig":cur,A+"desiredConfig":des,A+"state":state}
+    return {"apiVersion":"v1","kind":"Node","metadata":{"name":n,"annotations":ann,"labels":{"node-role.kubernetes.io/worker":""}}}
+# w1 finished, w2 is updating (still the old config), the infra node also has the worker label, gpu and bare nodes are not in worker or infra
+items+=[node("w1","rendered-worker-"+new_,"rendered-worker-"+new_),node("w2","rendered-worker-"+old,"rendered-worker-"+new_,"Working"),
+        node("i1","rendered-infra-"+old,"rendered-infra-"+old),node("g1","rendered-worker-gpu-"+decoy,"rendered-worker-gpu-"+decoy),
+        node("bare",None,None)]
 out,tpls=rollout("worker,infra",items)
 exp={}
+nodes={}
 for t in tpls or []:
     d=t["objectDefinition"]
     if "observedGeneration" in d.get("status",{}): exp[d["metadata"]["name"]]=d
+    if d["kind"]=="Node": nodes[d["metadata"]["name"]]=d["metadata"]["annotations"]
 def check(name,gen,cnt):
     d=exp.get(name)
     return d is not None and d["spec"]=={"paused":False,"configuration":{"name":"rendered-%s-%s"%(name,new_)}} and \
@@ -59,5 +69,10 @@ def check(name,gen,cnt):
 if not (out.strip().endswith("# output yaml OK") and check("worker",8,4) and check("infra",3,3)):
     bad+=1; print("FAIL rollout expectations\n"+out)
 else: print("rollout expectations: newest rendered MachineConfig, generation and machine counts ok")
+# Every node of a released pool has to run the newest rendered MachineConfig and be Done, wherever the pool status stands
+def want(pool): return {A+"currentConfig":"rendered-%s-%s"%(pool,new_),A+"desiredConfig":"rendered-%s-%s"%(pool,new_),A+"state":"Done"}
+if nodes!={"w1":want("worker"),"w2":want("worker"),"i1":want("infra")}:
+    bad+=1; print("FAIL node expectations",nodes)
+else: print("node expectations: pool membership from the rendered config name, newest config and state Done ok")
 print("poolt:","FAILED" if bad else "ok")
 sys.exit(1 if bad else 0)

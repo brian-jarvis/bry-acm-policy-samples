@@ -38,8 +38,12 @@ object-templates-raw: |
   {{/* ##  Right after a pool is released its Updated and Updating conditions still show the state from before the release, so they alone ## */}}
   {{/* ##  report a finished rollout too early. The pool must also have processed its latest spec, run the newest rendered MachineConfig ## */}}
   {{/* ##  of the pool and have every machine updated and ready. The expected values are read from the pool and the rendered MachineConfigs here. ## */}}
+  {{/* ##  The pool status can still look finished for a short time after the release, so every node of the pool must also run the newest ## */}}
+  {{/* ##  rendered MachineConfig itself (current and desired config) and report the state Done. A node belongs to the pool when its current ## */}}
+  {{/* ##  or desired config is a rendered MachineConfig of that pool, which works for custom pools and nodes that carry several role labels. ## */}}
   {{- if eq $stage "NodePools" }}
     {{- $mcs := (lookup "machineconfiguration.openshift.io/v1" "MachineConfig" "" "").items }}
+    {{- $nodes := (lookup "v1" "Node" "" "").items }}
     {{- range $pn := $poolList }}
       {{- $pool := trim $pn }}
       {{- if and $pool (ne $pool "master") }}
@@ -85,6 +89,29 @@ object-templates-raw: |
 
           - type: Updating
             status: 'False'
+
+        {{- if $latest }}
+          {{- range $node := $nodes }}
+            {{- $nodeName := dig "metadata" "name" "" $node }}
+            {{- $cur := dig "metadata" "annotations" "machineconfiguration.openshift.io/currentConfig" "" $node }}
+            {{- $des := dig "metadata" "annotations" "machineconfiguration.openshift.io/desiredConfig" "" $node }}
+            {{- $curInPool := and (hasPrefix $prefix $cur) (eq (len $cur) (add (len $prefix) 32)) }}
+            {{- $desInPool := and (hasPrefix $prefix $des) (eq (len $des) (add (len $prefix) 32)) }}
+            {{- if and $nodeName (or $curInPool $desInPool) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: Node
+      metadata:
+        name: {{ toJson $nodeName }}
+        annotations:
+          machineconfiguration.openshift.io/currentConfig: {{ toJson $latest }}
+          machineconfiguration.openshift.io/desiredConfig: {{ toJson $latest }}
+          machineconfiguration.openshift.io/state: Done
+            {{- end }}
+          {{- end }}
+        {{- end }}
       {{- end }}
     {{- end }}
   {{- end }}

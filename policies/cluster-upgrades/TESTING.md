@@ -165,7 +165,7 @@ Notes:
 | Retry of a failed upgrade through the policy | Deferred (review item 3.4); the manual reset runbook in `upgrade-curator/README.md` is the supported way and was not run live |
 | Hosted ClusterCurator deleted after the `ControlPlane` stage | Harness only; NodePools behind `desired-version` request the `NodePools` stage again |
 | Many clusters in one wave | Not tested; no concurrency cap exists by design |
-| Released-stage pool rollout check (newest rendered `MachineConfig`, `observedGeneration`, machine counts) | Harness only (`poolt.py`) and rendered against the live `bry` MCPs after C15 of the z-stream run. Live C15 showed `done` published 1 minute after the release while the workers rolled for another 25 minutes, which is the race this check closes. Not yet run live after the fix, and `lookup` of `MachineConfig` by the policy engine is not verified |
+| Released-stage pool rollout check (newest rendered `MachineConfig`, `observedGeneration`, machine counts, per-node current/desired config and state `Done`) | Harness only (`poolt.py`) and rendered against the live `bry` MCPs, `MachineConfig`s and nodes after run 2. Live runs 1 and 2 of the z-stream test (4.20.50 and 4.20.51) showed `done` published 1 to 2 minutes after the release while infra and workers rolled for another 20 to 25 minutes, even with the pool-level check deployed (the released policy reported Compliant the second the pools were unpaused, cause not found). The per-node check is the added guard. Not yet run live |
 
 ## Known Issues Observed
 
