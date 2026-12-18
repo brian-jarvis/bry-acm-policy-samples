@@ -35,19 +35,50 @@ object-templates-raw: |
     {{- end }}
   {{- end }}
 
+  {{/* ##  Right after a pool is released its Updated and Updating conditions still show the state from before the release, so they alone ## */}}
+  {{/* ##  report a finished rollout too early. The pool must also have processed its latest spec, run the newest rendered MachineConfig ## */}}
+  {{/* ##  of the pool and have every machine updated and ready. The expected values are read from the pool and the rendered MachineConfigs here. ## */}}
   {{- if eq $stage "NodePools" }}
+    {{- $mcs := (lookup "machineconfiguration.openshift.io/v1" "MachineConfig" "" "").items }}
     {{- range $pn := $poolList }}
-      {{- if and (trim $pn) (ne (trim $pn) "master") }}
+      {{- $pool := trim $pn }}
+      {{- if and $pool (ne $pool "master") }}
+        {{- $mcp := lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" $pool }}
+        {{- $prefix := printf "rendered-%s-" $pool }}
+        {{- $latest := "" }}
+        {{- $latestTime := "" }}
+        {{- range $mc := $mcs }}
+          {{- $mcName := dig "metadata" "name" "" $mc }}
+          {{- $mcTime := dig "metadata" "creationTimestamp" "" $mc }}
+          {{- if and (hasPrefix $prefix $mcName) (eq (len $mcName) (add (len $prefix) 32)) (gt $mcTime $latestTime) }}
+            {{- $latest = $mcName }}
+            {{- $latestTime = $mcTime }}
+          {{- end }}
+        {{- end }}
+        {{- $count := int (dig "status" "machineCount" 0 $mcp) }}
 
   - complianceType: musthave
     objectDefinition:
       apiVersion: machineconfiguration.openshift.io/v1
       kind: MachineConfigPool
       metadata:
-        name: {{ toJson (trim $pn) }}
+        name: {{ toJson $pool }}
       spec:
         paused: false
+        {{- if $latest }}
+        configuration:
+          name: {{ toJson $latest }}
+        {{- end }}
       status:
+        {{- if $latest }}
+        configuration:
+          name: {{ toJson $latest }}
+        {{- end }}
+        observedGeneration: {{ int (dig "metadata" "generation" 0 $mcp) }}
+        machineCount: {{ $count }}
+        updatedMachineCount: {{ $count }}
+        readyMachineCount: {{ $count }}
+        unavailableMachineCount: 0
         conditions:
           - type: Updated
             status: 'True'

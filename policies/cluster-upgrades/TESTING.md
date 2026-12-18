@@ -105,7 +105,7 @@ Notes:
 | Planner states | `basic`, `paused`, `maxwave`, `hold` cases in `waves` | Invalid, Held, Paused, WaitingWindow, Unavailable, Blocked, Ready, Done; `go` true only when Ready |
 | Waves and groups | `waves`, `waves-done`, `wg`, `wg-done`, `sa-wave`, `cap-waves` | Lower wave blocks higher wave in the same group only; groups independent |
 | Race with stale state | `pl-stale`, `pl-stale2`, `pl-failed`, `pl-failed2`, `pl-twostage`, `pl-twostage-done` | `planId` and `observedPlan` stop a stale Done from releasing a later wave; failed engine blocks later waves |
-| Standalone stages | `sa-*` (z, A/B ready and young, no policy, at version, curator live, done, next round, EUS) | 60 second age gates, replicated pools policy Compliant requirement, publishing `ControlPlane`, `NodePools`, `done` |
+| Standalone stages | `sa-*` (z, A/B ready and young, no policy, at version, curator live, done, next round, EUS) | 60 second age gates, replicated pools policy Compliant requirement, publishing `ControlPlane`, `NodePools`, `done`; the released-stage pool expectations are asserted by `poolt.py` |
 | Channel and offered gate | `chan`, `chan2`, `g-*` | Channel set first, curator not created until the target is offered, `force-upgrade` skips the gate, EUS exempt |
 | Hosted | `hosted`, `h-*`, `h-eus-*` | Hosted curator namespace and pools, EUS hop 1, hop 2, NodePools, legacy intermediate curator reset |
 | Upgradeable pre-flight | `hu-false`, `hu-true`, `hu-running`, `hu-z`, `hu-partial`, `sa-A-stuck*`, `pstat.py` | Hosted curator not created while `ClusterVersionUpgradeable` is False; standalone check via stage ConfigMap; the spoke expectation is emitted only for `Upgradeable=False` in the `ControlPlane` stage while the cluster is not progressing |
@@ -165,6 +165,7 @@ Notes:
 | Retry of a failed upgrade through the policy | Deferred (review item 3.4); the manual reset runbook in `upgrade-curator/README.md` is the supported way and was not run live |
 | Hosted ClusterCurator deleted after the `ControlPlane` stage | Harness only; NodePools behind `desired-version` request the `NodePools` stage again |
 | Many clusters in one wave | Not tested; no concurrency cap exists by design |
+| Released-stage pool rollout check (newest rendered `MachineConfig`, `observedGeneration`, machine counts) | Harness only (`poolt.py`) and rendered against the live `bry` MCPs after C15 of the z-stream run. Live C15 showed `done` published 1 minute after the release while the workers rolled for another 25 minutes, which is the race this check closes. Not yet run live after the fix, and `lookup` of `MachineConfig` by the policy engine is not verified |
 
 ## Known Issues Observed
 
