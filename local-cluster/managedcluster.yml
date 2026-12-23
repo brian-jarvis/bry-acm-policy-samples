@@ -8,5 +8,5 @@ metadata:
     acm-hub: active
     clusterobservability: enabled
   annotations:
-    cluster-upgrade.bry-tam.io/paused: "true"
-    cluster-upgrade.bry-tam.io/max-wave: "20"
+    cluster-upgrade.bry-tam.io/paused: "false"
+    cluster-upgrade.bry-tam.io/max-wave: "10"
