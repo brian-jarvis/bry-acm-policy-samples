@@ -73,7 +73,7 @@ policies:
 policySets:
   - name: <set-name>
     placement:
-      placementName: "env-bound-placement"      # or env-bound-hub-placement / env-bound-nohub-placement
+      placementName: "env-bound-placement"      # or env-bound-hub-placement / env-bound-nohub-placement / env-bound-standalone-placement
 ```
 
 ### Placement Types
@@ -82,6 +82,7 @@ Three base Placement resources are defined in `policies/acm-placements/`:
 - `env-bound-placement` — all clusters in the ClusterSet
 - `env-bound-hub-placement` — hub only (`local-cluster`)
 - `env-bound-nohub-placement` — all clusters except hub
+- `env-bound-standalone-placement` — all clusters except hub and clusters with an external control plane (`controlplanetopology.openshift.io` claim `External`, such as HyperShift hosted clusters)
 
 Feature-flag placements use the naming convention `ft-<LabelName>--<LabelValue>` (e.g., `ft-logging-type--Loki` targets clusters labeled `logging-type=Loki`).
 

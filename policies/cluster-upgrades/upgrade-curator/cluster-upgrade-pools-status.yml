@@ -10,12 +10,13 @@ object-templates-raw: |
   {{- $checkUpgradeable := "{{hub dig "data" "check-upgradeable" "" (lookup "v1" "ConfigMap" $.ManagedClusterName "cluster-upgrade-stage") hub}}" }}
 
   {{/* ##  No pools published means every MachineConfigPool except master, resolved on the cluster so the hub never needs to list them. ## */}}
+  {{/* ##  The pools are only listed in a stage that uses them, a cluster without a stage never queries the MachineConfigPool API. ## */}}
   {{- $poolList := list }}
   {{- if trim $pools }}
     {{- range $pn := (splitList "," $pools) }}
       {{- $poolList = append $poolList (trim $pn) }}
     {{- end }}
-  {{- else }}
+  {{- else if has $stage (list "ControlPlane" "NodePools" "done") }}
     {{- range $mcp := (lookup "machineconfiguration.openshift.io/v1" "MachineConfigPool" "" "").items }}
       {{- $poolList = append $poolList $mcp.metadata.name }}
     {{- end }}

@@ -287,6 +287,12 @@ if sc=="h-B":
     items += mc("h1","4.21.12",A(**MIN)); items += hosted("h1"); items.append(cc("h1","clusters","ControlPlane","4.21.12",cond="fin"))
 if sc=="h-eusB":
     items += mc("h1","4.22.30",A(**EUS)); items += hosted("h1"); items.append(cc("h1","clusters","ControlPlane","4.22.30",inter="4.21.12",cond="fin"))
+if sc=="h-eus-failed-at-target":
+    items += mc("h1","4.22.30",A(**EUS)); items += hosted("h1"); items.append(cc("h1","clusters","ControlPlane","4.22.30",cond="fail"))
+if sc=="h-eus-failed-hop1-at-target":
+    items += mc("h1","4.21.12",A(**EUS)); items += hosted("h1"); items.append(cc("h1","clusters","ControlPlane","4.21.12",cond="fail"))
+if sc=="h-eus-failed-before-target":
+    items += mc("h1","4.20.45",A(**EUS)); items += hosted("h1"); items.append(cc("h1","clusters","ControlPlane","4.21.12",cond="fail"))
 if sc=="h-z":
     items += mc("h1","4.20.45",A(**{"desired-version":"4.20.46"})); items += hosted("h1")
 

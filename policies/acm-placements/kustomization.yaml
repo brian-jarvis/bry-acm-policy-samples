@@ -7,3 +7,4 @@ resources:
 - env-bound-placement.yml
 - env-bound-hub-placement.yml
 - env-bound-nohub-placement.yml
+- env-bound-standalone-placement.yml

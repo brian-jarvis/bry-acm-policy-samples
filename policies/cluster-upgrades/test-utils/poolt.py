@@ -15,7 +15,7 @@ def run(tpl,stage,pools):
     return names,allnames,out.strip().splitlines()[-1]
 import sys
 T=[("ControlPlane","",[("worker","true"),("infra","true"),("gpu","true")]),("NodePools","",[("worker","false"),("infra","false"),("gpu","false")]),
-   ("ControlPlane","worker,fake",[("worker","true")]),("ControlPlane","worker, infra",[("worker","true"),("infra","true")]),("done","",[("worker","false"),("infra","false"),("gpu","false")])]
+   ("ControlPlane","worker,fake",[("worker","true")]),("ControlPlane","worker, infra",[("worker","true"),("infra","true")]),("done","",[("worker","false"),("infra","false"),("gpu","false")]),("","",[])]
 bad=0
 for tpl in ("cluster-upgrade-pools.yml","cluster-upgrade-pools-status.yml"):
     for (st,p,want) in T:

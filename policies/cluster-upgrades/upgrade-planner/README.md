@@ -3,7 +3,7 @@
 Validates the upgrade contract of opted-in clusters and publishes a plan for the upgrade engines.
 
 ## Description
-The `cluster-upgrade-planner` policy runs on the hub. For every `ManagedCluster` with the label `cluster-upgrade.bry-tam.io/automated=true` it reads the `cluster-upgrade.bry-tam.io/` annotations (see the [contract](../README.md#cluster-contract)), validates them, and writes the `cluster-upgrade-plan` ConfigMap in the cluster namespace. The plan carries the contract, the `planId`, the `state` and `go`. It also removes the plan ConfigMap of clusters that are no longer opted in.
+The `cluster-upgrade-planner` policy runs on the hub. For every `ManagedCluster` with the label `cluster-upgrade.bry-tam.io/automated=true` it reads the `cluster-upgrade.bry-tam.io/` annotations (see the [contract](../README.md#cluster-contract)), validates them, and writes the `cluster-upgrade-plan` ConfigMap in the cluster namespace. The plan carries the contract, the `cluster-type` (`standalone`, `hypershift` for a hosted cluster, or `rosa-hcp`, informational), the `planId`, the `state` and `go`. It also removes the plan ConfigMap of clusters that are no longer opted in.
 
 The `cluster-upgrade-planner-status` policy is the inform companion. It reports:
   - invalid contracts, as a `<message>` placeholder on the offending annotation

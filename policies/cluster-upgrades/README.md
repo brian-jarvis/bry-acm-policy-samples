@@ -69,7 +69,7 @@ Set these annotations on the hub ManagedCluster, the one ACM labels `local-clust
 A global control the planner cannot read (`paused` other than `true` or `false`, `max-wave` that is not a non-negative integer) pauses every plan with a reason that says so, and `cluster-upgrade-planner-status` reports it on the hub ManagedCluster. A mistyped control must not release upgrades.
 
 ## Dependencies
-- `acm-placements` for the `env-bound-hub-placement` and `env-bound-nohub-placement` placements
+- `acm-placements` for the `env-bound-hub-placement` and `env-bound-standalone-placement` placements
 - `cluster-health` (optional), its MachineConfigPool and node checks tolerate paused pools while an upgrade is in progress
 
 ## Details

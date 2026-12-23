@@ -63,5 +63,5 @@ policySets:
 
   - name: cluster-upgrade-pools
     placement:
-      placementName: "env-bound-nohub-placement"
+      placementName: "env-bound-standalone-placement"
 

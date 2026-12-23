@@ -306,10 +306,13 @@ object-templates-raw: |
 
     {{/* ##  Progress is reported to the planner for every plan, whether or not the plan says go. The planner only counts ## */}}
     {{/* ##  a cluster as done when the progress names the current plan id. ## */}}
+    {{/* ##  A hosted ControlPlane job that ends after the control plane reached its target fails with "Cannot upgrade to the same version", the ## */}}
+    {{/* ##  controller relaunches it with an unchanged desiredUpdate. The stage is complete, so that failure is not reported. ## */}}
+    {{- $hostedCpAtTarget := and $hosted $ours (eq $exType "ControlPlane") $curOk (eq $curVer $exDesired) }}
     {{- $phase := "Idle" }}
     {{- if $done }}
       {{- $phase = "Done" }}
-    {{- else if and $ours $ccFailed (not $ccRunning) (eq $exDesired $curatorDesired) }}
+    {{- else if and $ours $ccFailed (not $ccRunning) (eq $exDesired $curatorDesired) (not $hostedCpAtTarget) }}
       {{- $phase = "Failed" }}
     {{- else if $foreign }}
       {{- $phase = "Idle" }}

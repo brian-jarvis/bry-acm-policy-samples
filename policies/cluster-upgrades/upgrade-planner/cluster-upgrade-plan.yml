@@ -45,6 +45,13 @@ object-templates-raw: |
 
     {{- $ann := dig "metadata" "annotations" (dict) $mc }}
     {{- $engine := default "curator" (trim (dig (printf "%sengine" $p) "" $ann)) }}
+    {{/* ##  clusterType is informational: rosa-hcp for the ROSA engine, hypershift for a hosted cluster, otherwise standalone. ## */}}
+    {{- $clusterType := "standalone" }}
+    {{- if eq $engine "rosa-hcp" }}
+      {{- $clusterType = "rosa-hcp" }}
+    {{- else if or (eq (dig "open-cluster-management/created-via" "" $ann) "hypershift") (hasKey $hostedNs $mc.metadata.name) }}
+      {{- $clusterType = "hypershift" }}
+    {{- end }}
     {{- $desired := dig (printf "%sdesired-version" $p) "" $ann }}
     {{- $inter := dig (printf "%sintermediate-version" $p) "" $ann }}
     {{- $channel := dig (printf "%schannel" $p) "" $ann }}
@@ -246,6 +253,7 @@ object-templates-raw: |
 
     {{- $_ := set $state $name (dict
           "engine" $engine
+          "clusterType" $clusterType
           "desired" $desired
           "inter" $inter
           "channel" $channel
@@ -326,6 +334,7 @@ object-templates-raw: |
           cluster-upgrade.bry-tam.io/managed-by: cluster-upgrade
       data:
         engine: {{ toJson $s.engine }}
+        cluster-type: {{ toJson $s.clusterType }}
         desired: {{ toJson $s.desired }}
         intermediate: {{ toJson $s.inter }}
         channel: {{ toJson $s.channel }}
