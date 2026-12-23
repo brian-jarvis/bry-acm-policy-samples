@@ -7,3 +7,6 @@ metadata:
     cluster.open-cluster-management.io/clusterset: default
     acm-hub: active
     clusterobservability: enabled
+  annotations:
+    cluster-upgrade.bry-tam.io/paused: "true"
+    cluster-upgrade.bry-tam.io/max-wave: "20"
