@@ -9,4 +9,4 @@ metadata:
     clusterobservability: enabled
   annotations:
     cluster-upgrade.bry-tam.io/paused: "false"
-    cluster-upgrade.bry-tam.io/max-wave: "10"
+    cluster-upgrade.bry-tam.io/max-wave: "20"
