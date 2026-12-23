@@ -36,8 +36,9 @@ def pol(ns, compliant="Compliant", root="bry-tam-policies-dev"):
 def decoy(ns, compliant="Compliant", root="other-policies"):
     return {"apiVersion":"policy.open-cluster-management.io/v1","kind":"Policy",
             "metadata":{"name":root+".cluster-upgrade-pools","namespace":ns},"spec":{"policy-templates":[{"objectDefinition":{"apiVersion":"policy.open-cluster-management.io/v1","kind":"ConfigurationPolicy","metadata":{"name":"something-else"}}}]},"status":{"compliant":compliant}}
-def hosted(name, ns="clusters", up=None, hist=None, npver=None):
+def hosted(name, ns="clusters", up=None, hist=None, npver=None, chan=None):
     hc={"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":name,"namespace":ns}}
+    if chan: hc["spec"]={"channel":chan}
     if up: hc["status"]={"conditions":[{"type":"ClusterVersionUpgradeable","status":up,"reason":"X","message":"cco"}],"version":{"history":[{"state":hist or "Completed","version":"x"}]}}
     return [{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"hostedclusters.hypershift.openshift.io"}},
             hc,
@@ -342,6 +343,31 @@ if sc=="g-minor-cp-ready":
     items += mc("g1","4.22.22",A(**M),channel="fast-4.23",upd=["4.23.2"]); items.append(cm("g1","ControlPlane","4.23.2",OLD,channel="fast-4.23")); items.append(pol("g1"))
 if sc=="g-hosted":
     items += mc("h1","4.22.22",A(**D),channel="eus-4.22",upd=False); items += hosted("h1")
+
+# hosted offered gate: before the upgrade is requested the target must be offered by the channel the cluster reports
+HM={"desired-version":"4.21.12","channel":"stable-4.21"}
+if sc=="hg-notoffered":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.21",upd=["4.21.10"]); items += hosted("h1",chan="stable-4.21")
+if sc=="hg-empty":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.21",upd=False); items += hosted("h1",chan="stable-4.21")
+if sc=="hg-offered":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.21",upd=["4.21.12"]); items += hosted("h1",chan="stable-4.21")
+if sc=="hg-force":
+    items += mc("h1","4.20.45",A(**dict(HM,**{"force-upgrade":"true"})),channel="stable-4.21",upd=False); items += hosted("h1",chan="stable-4.21")
+if sc=="hg-chan":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.20",upd=["4.21.12"]); items += hosted("h1",chan="stable-4.20")
+if sc=="hg-chan-set":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.20",upd=["4.21.12"]); items += hosted("h1",chan="stable-4.21")
+if sc=="hg-chan-force":
+    items += mc("h1","4.20.45",A(**dict(HM,**{"force-upgrade":"true"})),channel="stable-4.20",upd=False); items += hosted("h1",chan="stable-4.20")
+if sc=="hg-chan-held":
+    items += mc("h1","4.20.45",A(**dict(HM,hold="true")),channel="stable-4.20",upd=["4.21.12"]); items += hosted("h1",chan="stable-4.20")
+if sc=="hg-eus":
+    items += mc("h1","4.20.45",A(**EUS),channel="stable-4.20",upd=False); items += hosted("h1",chan="stable-4.20")
+if sc=="hg-nodepools":
+    items += mc("h1","4.21.12",A(**dict(HM,**{"force-two-stage":"true"})),channel="stable-4.20",upd=False); items += hosted("h1",chan="stable-4.20",npver="4.20.45"); items.append(cc("h1","clusters","ControlPlane","4.21.12",cond="fin"))
+if sc=="hg-requested":
+    items += mc("h1","4.20.45",A(**HM),channel="stable-4.21",upd=False); items += hosted("h1",chan="stable-4.21"); items.append(cc("h1","clusters","ControlPlane","4.21.12",job="j1",cond="run"))
 STUCK="2026-11-30T23:00:00Z"
 if sc=="sa-A-stuck":
     items += mc("m1","4.20.45",A(**MIN)); items.append(cm("m1","ControlPlane","4.21.12",STUCK)); items.append(pol("m1","NonCompliant"))

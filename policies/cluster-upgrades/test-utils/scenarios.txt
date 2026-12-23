@@ -76,6 +76,17 @@ g-minor-offered
 g-minor-cp-kept
 g-minor-cp-ready
 g-hosted
+hg-notoffered
+hg-empty
+hg-offered
+hg-force
+hg-chan
+hg-chan-set
+hg-chan-force
+hg-chan-held
+hg-eus
+hg-nodepools
+hg-requested
 sa-A-stuck
 sa-A-stuck-ok
 sa-A-stuck-young

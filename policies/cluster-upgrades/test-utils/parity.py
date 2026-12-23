@@ -2,9 +2,11 @@ import sys, yaml
 from chain import *
 sc_list=[l.strip() for l in open(H+"/scenarios.txt")]
 now="2026-12-01T00:00:00Z"
+# the previous combined policy has no hosted offered gate, these scenarios differ on purpose (see hosted-offered.py)
+HOSTED_GATE=("g-hosted","hg-notoffered","hg-empty","hg-chan","hg-chan-set","hg-chan-force")
 bad=0
 for sc in sc_list:
-    if sc.startswith("st-") or sc in ("unk",) or sc.startswith("old"): continue
+    if sc.startswith("st-") or sc in ("unk",) or sc.startswith("old") or sc in HOSTED_GATE: continue
     try:
         base=fixture_items(sc)
     except Exception as e:

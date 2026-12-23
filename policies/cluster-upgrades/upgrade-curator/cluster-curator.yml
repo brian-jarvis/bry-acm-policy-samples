@@ -41,8 +41,10 @@ object-templates-raw: |
     {{/* ##  Hosted clusters have their curator in the HostedCluster namespace, standalone in the cluster namespace ## */}}
     {{- $hosted := hasKey $hostedNs $name }}
     {{- $ccNs := $name }}
+    {{- $hc := dict }}
     {{- if $hosted }}
       {{- $ccNs = index $hostedNs $name }}
+      {{- $hc = lookup "hypershift.openshift.io/v1beta1" "HostedCluster" $ccNs $name }}
     {{- end }}
 
     {{/* ##  Pools held during the ControlPlane stage and released in the NodePools stage. Hosted defaults to all NodePools of the cluster, ## */}}
@@ -171,10 +173,17 @@ object-templates-raw: |
 
     {{/* ##  Standalone gate: the channel is set on the cluster first (stage Channel, applied by cluster-upgrade-pools), then the curator waits until ## */}}
     {{/* ##  the target is listed as available, the curator rejects a version that is not offered by the channel yet. ## */}}
-    {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. Hosted is unchanged. ## */}}
+    {{/* ##  EUS is exempt, the curator EUS path ignores the channel and the update graph. force-upgrade skips the offered check. ## */}}
+    {{/* ##  Hosted: the hosted curator job does not check the update graph, so the same gate applies, but only before the upgrade is requested: ## */}}
+    {{/* ##  not for the NodePools stage, a hop or a version already requested in our curator, and not while a previous request is running. ## */}}
+    {{/* ##  The hosted curator job only writes the channel when it starts, so this policy sets HostedCluster spec.channel itself ## */}}
+    {{/* ##  (below) and waits until ManagedClusterInfo reports the channel, then checks the offered versions. ## */}}
     {{- $chanReady := or (eq $channel "") (eq $channel $curChannel) }}
     {{- $offered := has $desired (dig "availableUpdates" (list) $ocp) }}
-    {{- $gateOpen := and (not $staleType) (not $foreign) (or $hosted (ne $inter "") $cpDone (and $chanReady (or $forceUpgrade $offered))) }}
+    {{- $offeredOk := and $chanReady (or $forceUpgrade $offered) }}
+    {{- $hostedStart := and $hosted (not $cpDone) (eq $inter "") (not (and $ours (eq $exDesired $desired))) }}
+    {{- $hostedHeld := and $hostedStart (not $offeredOk) }}
+    {{- $gateOpen := and (not $staleType) (not $foreign) (or (and $hosted (not $hostedStart)) (ne $inter "") $cpDone $offeredOk) }}
 
     {{- $done := false }}
     {{- if $cpDone }}
@@ -248,7 +257,7 @@ object-templates-raw: |
     {{/* ##  A curator that is already running is left alone. Standalone clusters are checked on the cluster by cluster-upgrade-pools-status. ## */}}
     {{- $hcUpgradeable := "" }}
     {{- if $hosted }}
-      {{- range $c := (dig "status" "conditions" (list) (lookup "hypershift.openshift.io/v1beta1" "HostedCluster" $ccNs $name)) }}
+      {{- range $c := (dig "status" "conditions" (list) $hc) }}
         {{- if eq $c.type "ClusterVersionUpgradeable" }}
           {{- $hcUpgradeable = $c.status }}
         {{- end }}
@@ -360,6 +369,10 @@ object-templates-raw: |
       {{- $message = printf "ClusterCurator %s/%s has upgradeType %s set, left by an older version of these policies or another tool. The upgrade is blocked until it is reviewed and the curator is deleted, the next evaluation then creates a new one" $ccNs $name $exType }}
     {{- else if $blockedUpgradeable }}
       {{- $message = printf "HostedCluster %s/%s reports ClusterVersionUpgradeable=False, the curator is not created until it clears" $ccNs $name }}
+    {{- else if and $planGo $hostedHeld (not $chanReady) }}
+      {{- $message = printf "waiting for HostedCluster %s/%s to report channel %s (ManagedClusterInfo shows %s), the channel is set on the HostedCluster by this policy and the curator is not created until the cluster reports it" $ccNs $name $channel (default "none" $curChannel) }}
+    {{- else if and $planGo $hostedHeld }}
+      {{- $message = printf "target %s is not offered by channel %s for this cluster (offered: %s), the curator is not created. Choose an offered version, wait for the channel to offer it or set force-upgrade" $desired (default "the current channel" (default $curChannel $channel)) (default "none" (join ", " (dig "availableUpdates" (list) $ocp))) }}
     {{- else if and $planGo $waitPools }}
       {{- $message = printf "waiting for the replicated policy cluster-upgrade-pools on %s to be Compliant, check its pool and ClusterVersion Upgradeable results, the curator is not created until it is" $name }}
     {{- else if $stalled }}
@@ -411,6 +424,20 @@ object-templates-raw: |
         channel: {{ toJson $channel }}
         check-upgradeable: '{{ and (not $hosted) $minorChange (eq $inter "") (not $forceUpgrade) }}'
         since: '{{ $pubSince }}'
+    {{- end }}
+
+    {{/* ##  Hosted channel: written to the HostedCluster only while the start of an upgrade waits for the channel, never otherwise. ## */}}
+    {{- if and $go $hostedHeld (not $chanReady) (ne (dig "spec" "channel" "" $hc) $channel) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: hypershift.openshift.io/v1beta1
+      kind: HostedCluster
+      metadata:
+        name: '{{ $name }}'
+        namespace: '{{ $ccNs }}'
+      spec:
+        channel: {{ toJson $channel }}
     {{- end }}
 
     {{- if and $go $emitCurator }}
