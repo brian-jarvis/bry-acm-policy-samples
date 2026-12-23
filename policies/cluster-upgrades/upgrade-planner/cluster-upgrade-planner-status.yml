@@ -156,6 +156,26 @@ object-templates-raw: |
         failed: 'false'
     {{- end }}
 
+    {{/* ##  The plan is go but the engine did not start the upgrade and says why in the message (target not offered by the channel, ## */}}
+    {{/* ##  channel not reported yet, HostedCluster not Upgradeable, a curator it does not own, pools policy not Compliant). ## */}}
+    {{/* ##  The plan stays Ready, only the progress ConfigMap carries the reason. Alerted after the grace, short waits are normal. ## */}}
+    {{- $notStartedGraceSeconds := 600 }}
+    {{- if and (eq $state "Ready") (eq (dig "go" "" $d) "true") (eq (dig "observedPlan" "" $prog) $planId) (eq (dig "phase" "" $prog) "Idle") (ne (dig "message" "" $prog) "") }}
+      {{- $progSince := toDate $layout (dig "since" "" $prog) }}
+      {{- if and (not $progSince.IsZero) (ge (int ((now).Sub $progSince).Seconds) $notStartedGraceSeconds) }}
+
+  - complianceType: musthave
+    objectDefinition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-upgrade-progress
+        namespace: '{{ $name }}'
+      data:
+        phase: InProgress
+      {{- end }}
+    {{- end }}
+
     {{/* ##  The window has closed and the engine has not reported Done for the current plan ## */}}
     {{- $weT := toDate $layout (dig (printf "%swindow-end" $p) "" (dig "metadata" "annotations" (dict) (lookup "cluster.open-cluster-management.io/v1" "ManagedCluster" "" $name))) }}
     {{- if and (ne $state "Done") (not $weT.IsZero) ((now).After $weT) }}

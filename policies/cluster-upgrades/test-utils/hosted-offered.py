@@ -57,4 +57,24 @@ k, p = run_sc("hg-nodepools")
 check("hosted NodePools stage is not gated", len(curator(k)) == 1 and curator(k)[0]["upgrade"].get("upgradeType") == "NodePools" and not hcs(k), (k.keys(), curator(k)))
 k, p = run_sc("hg-requested")
 check("hosted: a request already made by our curator is not held", p["phase"] == "InProgress" and "not offered" not in p["message"], p)
+
+STATUS = R + "/upgrade-planner/cluster-upgrade-planner-status.yml"
+
+
+def status_alerts(sc, now_late):
+    em, pl, prog = chain(sc, NOW, engine=list(ENG))
+    base = [i for i in fixture_items(sc) if not (i.get("kind") == "ConfigMap" and i["metadata"]["name"] == "cluster-upgrade-progress" and i["metadata"]["namespace"] in prog)]
+    world = base + list(prog.values()) + [p for p in pl if p["kind"] == "ConfigMap"]
+    out, raw = run(STATUS, world, now_late)
+    assert out is not None, raw
+    return [o["objectDefinition"]["metadata"]["namespace"] for o in out
+            if o["objectDefinition"].get("kind") == "ConfigMap" and o["objectDefinition"]["metadata"]["name"] == "cluster-upgrade-progress"]
+
+
+check("hosted: gate hold is not alerted before the 600 s grace", not status_alerts("hg-notoffered", "2026-12-01T00:09:59Z"))
+check("hosted: gate hold is alerted by the planner-status policy at 600 s", status_alerts("hg-notoffered", "2026-12-01T00:10:00Z") == ["h1"])
+check("hosted: waiting for the channel is alerted after the grace as well", status_alerts("hg-chan", "2026-12-01T00:10:00Z") == ["h1"])
+check("hosted: a running upgrade is not alerted as not started", not status_alerts("hg-requested", "2026-12-01T00:30:00Z"))
+check("hosted: an offered target in progress is not alerted as not started", not status_alerts("hg-offered", "2026-12-01T00:30:00Z"))
+
 sys.exit(1 if fails else 0)
